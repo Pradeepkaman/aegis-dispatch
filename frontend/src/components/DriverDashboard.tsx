@@ -8,7 +8,7 @@ import {
   TrafficPreemptionSignal,
 } from '../types';
 import { MedicalMonitorWidget } from './MedicalMonitorWidget';
-import { API_BASE } from '../config';
+import { useMode } from '../services/ModeProvider';
 import { AmbulanceRouteMap } from './AmbulanceRouteMap';
 import {
   Icon,
@@ -59,6 +59,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({
   apiBase,
   onLogout,
 }) => {
+  const { dataSource } = useMode();
   // Hands-free Voice recognition state
   const [isListening, setIsListening] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState<string>(
@@ -108,6 +109,24 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({
   useEffect(() => {
     dispatchRef.current = dispatch;
   }, [dispatch]);
+
+  // Reset patient vitals & AI clinical guidance when mission clears/completes
+  useEffect(() => {
+    if (!dispatch) {
+      setVitals({
+        heartRate: 88,
+        bloodPressureSys: 124,
+        bloodPressureDia: 82,
+        spO2: 97,
+        respiratoryRate: 18,
+        temperature: 36.9,
+        gcs: 15,
+        conditionSummary: 'Patient conscious, alert, baseline vitals stable',
+      });
+      setAiProtocolResult(null);
+      setShowAiGuidance(false);
+    }
+  }, [dispatch?.id]);
 
   // Speech recognition initialization with proper cleanup
   useEffect(() => {
@@ -213,17 +232,10 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({
     setIsAiProtocolLoading(true);
     try {
       const desc = vitals.conditionSummary || emergency?.type || 'EMERGENCY';
-      const res = await fetch(`${apiBase || API_BASE}/ai/triage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description: desc, type: emergency?.type || 'ACCIDENT' }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setAiProtocolResult(json);
-        setShowAiGuidance(true);
-        return;
-      }
+      const json = await dataSource.aiTriage(desc, emergency?.type || 'ACCIDENT');
+      setAiProtocolResult(json);
+      setShowAiGuidance(true);
+      return;
     } catch {
       // Heuristic fallback
       const emType = emergency?.type || 'CARDIAC';
@@ -728,7 +740,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({
                     </div>
                     <div style={{ fontWeight: 500, display: 'flex', alignItems: 'center', gap: '4px' }}>
                       <Icon name="local_hospital" size={16} style={{ color: 'var(--md-sys-color-primary)' }} />
-                      <span>{hospital?.name || 'Demo City General ED'}</span>
+                      <span>{hospital?.name || 'Receiving Emergency Dept'}</span>
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--md-sys-color-text-secondary)', marginTop: '2px' }}>
                       ETA: <strong style={{ color: 'var(--md-sys-color-primary)' }}>{missionTelemetry?.etaRemaining ? `${missionTelemetry.etaRemaining} min` : '4.5 min'}</strong> · Speed: {ambulance.speed} km/h
@@ -784,7 +796,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({
                 hospital={hospital}
                 isSimulating={isSimulating}
                 onToggleSimulation={onToggleSimulation}
-                missionTelemetry={missionTelemetry}
+                missionTelemetry={dispatch ? missionTelemetry : undefined}
               />
             </div>
           </Card>
@@ -1082,9 +1094,10 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({
                 />
                 <Field
                   label="Temperature"
-                  value={String(vitals.temperature)}
-                  onChange={(e) => setVitals({ ...vitals, temperature: parseFloat(e.target.value) || 0 })}
+                  value={Number.isFinite(vitals.temperature) ? String(Number(vitals.temperature.toFixed(1))) : ''}
+                  onChange={(e) => setVitals({ ...vitals, temperature: Number((parseFloat(e.target.value) || 0).toFixed(1)) })}
                   type="number"
+                  step="0.1"
                   suffix="°C"
                 />
               </div>

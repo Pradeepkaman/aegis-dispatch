@@ -12,11 +12,17 @@ import { DriverDashboard } from './components/DriverDashboard';
 import { HospitalDashboard } from './components/HospitalDashboard';
 import { HospitalList } from './components/HospitalList';
 import { Footer } from './components/Footer';
-import { LoginGateway } from './components/LoginGateway';
+import { LegalPage } from './components/LegalPage';
 import { CitizenDashboard } from './components/CitizenDashboard';
+import { CitizenAuthPage } from './components/CitizenAuthPage';
+import { CitizenOnboarding } from './components/CitizenOnboarding';
+import { StaffLoginPage } from './components/StaffLoginPage';
+import { AdminLoginPage } from './components/AdminLoginPage';
+import { AcceptInvitePage } from './components/AcceptInvitePage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BackendNotConfiguredScreen } from './components/BackendNotConfiguredScreen';
 import { BackendUnreachableScreen } from './components/BackendUnreachableScreen';
+import { getAccessToken } from './services/AuthStore';
 import { Tabs } from './components/common';
 import { Icon } from './components/common/Icon';
 import {
@@ -53,13 +59,10 @@ function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: num
 
 const AppContent: React.FC = () => {
   const {
-    mode,
     dataSource,
     connectionStatus,
     isBackendReachable,
     checkBackendHealth,
-    setMode,
-    exitDemo,
   } = useMode();
 
   const [data, setData] = useState<DashboardData>({
@@ -70,48 +73,26 @@ const AppContent: React.FC = () => {
     activeSimulations: [],
   });
 
-  const sessionKey = `aegis.${mode.toLowerCase()}.auth_session`;
+  // Authentication & Role Session State (in-memory only; restored from httpOnly refresh cookie)
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [role, setRole] = useState<UserRole>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
 
-  // Authentication & Role Session Isolation
-  const [authSession, setAuthSession] = useState<AuthSession | null>(() => {
-    try {
-      const saved = localStorage.getItem(sessionKey);
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return null;
-  });
-
-  const [role, setRole] = useState<UserRole>(() => {
-    try {
-      const saved = localStorage.getItem(sessionKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return parsed.role || null;
-      }
-    } catch {}
-    return null;
-  });
-
-  // Re-sync session when mode changes
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(`aegis.${mode.toLowerCase()}.auth_session`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        setAuthSession(parsed);
-        setRole(parsed.role || null);
-        if (parsed.ambulanceId) setSelectedDriverAmbulanceId(parsed.ambulanceId);
-        if (parsed.hospitalId) setSelectedHospitalId(parsed.hospitalId);
-        if (parsed.citizenProfile) setCitizenProfile(parsed.citizenProfile);
-      } else {
-        setAuthSession(null);
-        setRole(null);
-      }
-    } catch {
-      setAuthSession(null);
-      setRole(null);
+  const navigateTo = useCallback((path: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
     }
-  }, [mode]);
+    setCurrentPath(path);
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setCurrentPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   // Google Material M3 Theme Management
   const [userThemeOverride, setUserThemeOverride] = useState<'light' | 'dark' | null>(() => {
@@ -124,7 +105,7 @@ const AppContent: React.FC = () => {
 
   const effectiveTheme: 'light' | 'dark' = useMemo(() => {
     if (userThemeOverride) return userThemeOverride;
-    if (role === 'DISPATCHER' || role === 'DRIVER' || role === 'PARAMEDIC') return 'dark';
+    if (role === 'DISPATCHER' || role === 'DRIVER' || role === 'PARAMEDIC' || role === 'RESPONDER') return 'dark';
     return 'light';
   }, [userThemeOverride, role]);
 
@@ -152,40 +133,21 @@ const AppContent: React.FC = () => {
   // CAD Auto-dispatch toggle state (default OFF)
   const [autoDispatchEnabled, setAutoDispatchEnabled] = useState<boolean>(false);
 
-  const [citizenProfile, setCitizenProfile] = useState<CitizenProfile | null>(() => {
-    try {
-      const saved = localStorage.getItem(sessionKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return parsed.citizenProfile || null;
-      }
-    } catch {}
-    return null;
-  });
+  const [citizenProfile, setCitizenProfile] = useState<CitizenProfile | null>(null);
+  const [selectedDriverAmbulanceId, setSelectedDriverAmbulanceId] = useState<string | null>(null);
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string | null>(null);
 
-  const [selectedDriverAmbulanceId, setSelectedDriverAmbulanceId] = useState<string | null>(() => {
-    try {
-      const saved = localStorage.getItem(sessionKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return parsed.ambulanceId || null;
-      }
-    } catch {}
-    return null;
-  });
+  const routeForSession = useCallback((session: AuthSession): string => {
+    const r = String(session.role || '').toUpperCase();
+    if (r === 'CITIZEN') return session.profileCompleted === false ? '/onboarding' : '/home';
+    if (r === 'ADMIN') return '/admin';
+    if (r === 'DISPATCHER') return '/dispatch';
+    if (r === 'RESPONDER' || r === 'PARAMEDIC' || r === 'DRIVER') return '/responder';
+    if (r === 'HOSPITAL_STAFF' || r === 'HOSPITAL') return '/hospital';
+    return '/home';
+  }, []);
 
-  const [selectedHospitalId, setSelectedHospitalId] = useState<string | null>(() => {
-    try {
-      const saved = localStorage.getItem(sessionKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return parsed.hospitalId || null;
-      }
-    } catch {}
-    return null;
-  });
-
-  const handleLogin = (session: AuthSession) => {
+  const handleLogin = useCallback((session: AuthSession) => {
     setAuthSession(session);
     setRole(session.role);
     if (session.ambulanceId) {
@@ -194,31 +156,66 @@ const AppContent: React.FC = () => {
         sessionStorage.removeItem('aegis_responder_view_mode');
       } catch {}
     }
-    if (session.hospitalId) {
-      setSelectedHospitalId(session.hospitalId);
+    if (session.hospitalId || session.orgId) {
+      setSelectedHospitalId(session.hospitalId || session.orgId || null);
     }
     if (session.citizenProfile) {
       setCitizenProfile(session.citizenProfile);
     }
-    try {
-      localStorage.setItem(`aegis.${mode.toLowerCase()}.auth_session`, JSON.stringify(session));
-    } catch {}
+    navigateTo(routeForSession(session));
     audioSystem.playMissionCompleteChime();
     setToastMessage(`Authenticated: ${session.userLabel} (${session.role})`);
     setTimeout(() => setToastMessage(null), 4000);
-  };
+  }, [navigateTo, routeForSession]);
 
-  const handleLogout = () => {
+  // Restore active session silently on mount via httpOnly refresh cookie + CSRF
+  useEffect(() => {
+    let active = true;
+    dataSource
+      .restoreSession()
+      .then((restored) => {
+        if (!active || !restored) return;
+        setAuthSession(restored);
+        setRole(restored.role);
+        if (restored.ambulanceId) setSelectedDriverAmbulanceId(restored.ambulanceId);
+        if (restored.hospitalId || restored.orgId) setSelectedHospitalId(restored.hospitalId || restored.orgId || null);
+        if (restored.citizenProfile) setCitizenProfile(restored.citizenProfile);
+        const pathNow = typeof window !== 'undefined' ? window.location.pathname : '/';
+        if (!['/accept-invite', '/reset-password', '/privacy', '/terms'].includes(pathNow)) {
+          navigateTo(routeForSession(restored));
+        }
+      })
+      .finally(() => {
+        if (active) setIsRestoringSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dataSource, navigateTo, routeForSession]);
+
+  const handleLogout = async () => {
+    const prevRole = role;
+    await dataSource.logout();
     setAuthSession(null);
     setRole(null);
+    setCitizenProfile(null);
     setSelectedDriverAmbulanceId(null);
     setSelectedHospitalId(null);
-    try {
-      localStorage.removeItem(`aegis.${mode.toLowerCase()}.auth_session`);
-      localStorage.removeItem(`aegis.${mode.toLowerCase()}.token`);
-    } catch {}
-    setToastMessage('Terminal locked. Returned to Security Gateway.');
+    navigateTo(prevRole === 'ADMIN' ? '/admin/login' : prevRole && prevRole !== 'CITIZEN' ? '/staff/login' : '/');
+    setToastMessage('Signed out securely.');
     setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleLogoutAll = async () => {
+    await dataSource.logoutAll();
+    setAuthSession(null);
+    setRole(null);
+    setCitizenProfile(null);
+    setSelectedDriverAmbulanceId(null);
+    setSelectedHospitalId(null);
+    navigateTo('/');
+    setToastMessage('All active devices signed out.');
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   // Tools & Dialogs
@@ -262,6 +259,9 @@ const AppContent: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'QUEUE' | 'MISSIONS' | 'FLEET' | 'HOSPITALS'>('QUEUE');
 
   const fetchDashboard = useCallback(async () => {
+    if (!getAccessToken()) {
+      return;
+    }
     try {
       const res = await dataSource.getDashboard();
       setData(res);
@@ -269,11 +269,14 @@ const AppContent: React.FC = () => {
   }, [dataSource]);
 
   const fetchAuditLogs = useCallback(async () => {
+    if (!getAccessToken() || role === 'CITIZEN') {
+      return;
+    }
     try {
       const logs = await dataSource.getAuditLogs();
       setAuditLogs(logs);
     } catch {}
-  }, [dataSource]);
+  }, [dataSource, role]);
 
   const fetchRoute = useCallback(async (dispatchId: string) => {
     try {
@@ -288,8 +291,12 @@ const AppContent: React.FC = () => {
     } catch {}
   }, [dataSource]);
 
-  // Event Subscription via DataSource
+  // Event Subscription via DataSource (only fetch operational PII after login)
   useEffect(() => {
+    if (!authSession || !getAccessToken()) {
+      return;
+    }
+
     fetchDashboard();
     fetchAuditLogs();
 
@@ -341,7 +348,7 @@ const AppContent: React.FC = () => {
     });
 
     return () => unsub();
-  }, [dataSource, fetchDashboard, fetchAuditLogs]);
+  }, [authSession, dataSource, fetchDashboard, fetchAuditLogs]);
 
   // Periodic Telemetry Heartbeat Ping in CAD UI
   useEffect(() => {
@@ -503,8 +510,14 @@ const AppContent: React.FC = () => {
         nextStatus,
         authSession?.userLabel || 'Personnel'
       );
-      setSelectedDispatchId(dispatch.id);
-      fetchRoute(dispatch.id);
+      const isTerminal = ['COMPLETED', 'CANCELLED', 'RESOLVED', 'CLOSED'].includes(nextStatus);
+      if (isTerminal) {
+        setSelectedDispatchId(null);
+        setMissionTelemetry({});
+      } else {
+        setSelectedDispatchId(dispatch.id);
+        fetchRoute(dispatch.id);
+      }
       fetchDashboard();
       fetchAuditLogs();
 
@@ -584,19 +597,6 @@ const AppContent: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const handleResetData = async () => {
-    try {
-      setSelectedEmergency(null);
-      setSelectedDispatchId(null);
-      setCandidates([]);
-      setMissionTelemetry({});
-      setActiveTab('QUEUE');
-      await dataSource.resetSimulation();
-      fetchDashboard();
-      fetchAuditLogs();
-    } catch {}
-  };
-
   const handleStreamVitals = async (dispatchId: string, vitals: PatientVitals) => {
     setLiveVitalsByDispatch((prev) => ({ ...prev, [dispatchId]: vitals }));
     try {
@@ -617,12 +617,24 @@ const AppContent: React.FC = () => {
 
   const activeMissionDispatch = useMemo(() => {
     if (!selectedDispatchId) return null;
-    return (data.dispatches || []).find((d) => d.id === selectedDispatchId) || null;
+    const found = (data.dispatches || []).find((d) => d.id === selectedDispatchId);
+    if (!found) return null;
+    if (['COMPLETED', 'CANCELLED', 'RESOLVED', 'CLOSED'].includes((found.status || '').toUpperCase())) {
+      return null;
+    }
+    return found;
   }, [data.dispatches, selectedDispatchId]);
 
   const currentDriverAmbulance = useMemo(() => {
     if (!selectedDriverAmbulanceId) return data.ambulances[0] || null;
-    return data.ambulances.find((a) => a.id === selectedDriverAmbulanceId) || data.ambulances[0] || null;
+    const needle = selectedDriverAmbulanceId.trim().toUpperCase();
+    return (
+      data.ambulances.find(
+        (a) => a.id.toUpperCase() === needle || (a.registrationNumber || '').toUpperCase() === needle
+      ) ||
+      data.ambulances[0] ||
+      null
+    );
   }, [data.ambulances, selectedDriverAmbulanceId]);
 
   const driverDispatch = useMemo(() => {
@@ -633,6 +645,13 @@ const AppContent: React.FC = () => {
         !['COMPLETED', 'CANCELLED', 'RESOLVED', 'CLOSED'].includes((d.status || '').toUpperCase())
     ) || null;
   }, [data.dispatches, currentDriverAmbulance]);
+
+  // Clear stale route telemetry when no active mission is selected or assigned
+  useEffect(() => {
+    if (!activeMissionDispatch && !driverDispatch) {
+      setMissionTelemetry({});
+    }
+  }, [activeMissionDispatch, driverDispatch]);
 
   const driverEmergency = useMemo(() => {
     if (!driverDispatch) return null;
@@ -660,43 +679,77 @@ const AppContent: React.FC = () => {
   }, [data.emergencies]);
 
   // -------------------------------------------------------------------------
+  // LEGAL ROUTES (/terms, /privacy)
+  // -------------------------------------------------------------------------
+  if (currentPath === '/terms' || currentPath === '/privacy') {
+    return (
+      <div className="aegis-app" data-theme={effectiveTheme}>
+        <LegalPage
+          kind={currentPath === '/terms' ? 'terms' : 'privacy'}
+          onBack={() => navigateTo(authSession ? routeForSession(authSession) : '/')}
+        />
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
   // MODE CHECKS & ERROR STATES (Step 0 & Step 2)
   // -------------------------------------------------------------------------
 
   // Static deploy with no backend configured
-  if (!IS_BACKEND_CONFIGURED && mode === 'LIVE') {
-    return (
-      <BackendNotConfiguredScreen
-        onOpenDemo={() => setMode('DEMO')}
-      />
-    );
+  if (!IS_BACKEND_CONFIGURED) {
+    return <BackendNotConfiguredScreen />;
   }
 
-  // Live mode backend unreachable error state (do NOT fall back automatically)
-  if (mode === 'LIVE' && !isBackendReachable) {
+  // Live mode backend unreachable error state
+  if (!isBackendReachable) {
+    return <BackendUnreachableScreen onRetry={checkBackendHealth} />;
+  }
+
+  if (isRestoringSession) {
     return (
-      <BackendUnreachableScreen
-        onRetry={checkBackendHealth}
-        onOpenDemo={() => setMode('DEMO')}
-      />
+      <div className="aegis-auth-page">
+        <div style={{ fontSize: 14, color: 'var(--md-sys-color-text-secondary)' }}>
+          Restoring secure session...
+        </div>
+      </div>
     );
   }
 
   // -------------------------------------------------------------------------
-  // ROLE-BASED ROUTING
+  // PUBLIC AUTH ROUTES & INVITE ACCEPTANCE
   // -------------------------------------------------------------------------
-
-  // 1. If not authenticated, render LoginGateway
-  if (!authSession || !role) {
+  if (currentPath === '/accept-invite') {
     return (
       <div className="aegis-app" data-theme={effectiveTheme}>
-        <LoginGateway
-          ambulances={data.ambulances}
-          hospitals={data.hospitals}
-          onLogin={handleLogin}
-          theme={effectiveTheme}
-          onToggleTheme={handleToggleTheme}
-        />
+        <AcceptInvitePage onLogin={handleLogin} onNavigate={navigateTo} />
+      </div>
+    );
+  }
+
+  if (currentPath === '/reset-password') {
+    return (
+      <div className="aegis-app" data-theme={effectiveTheme}>
+        <StaffLoginPage initialView="reset" onLogin={handleLogin} onNavigate={navigateTo} />
+      </div>
+    );
+  }
+
+  if (!authSession || !role) {
+    let authScreen: React.ReactNode;
+    if (currentPath === '/admin/login') {
+      authScreen = <AdminLoginPage onLogin={handleLogin} onNavigate={navigateTo} />;
+    } else if (currentPath === '/staff/login') {
+      authScreen = <StaffLoginPage initialView="login" onLogin={handleLogin} onNavigate={navigateTo} />;
+    } else if (currentPath === '/forgot-password') {
+      authScreen = <StaffLoginPage initialView="forgot" onLogin={handleLogin} onNavigate={navigateTo} />;
+    } else {
+      authScreen = <CitizenAuthPage onLogin={handleLogin} onNavigate={navigateTo} />;
+    }
+
+    return (
+      <div className="aegis-app" data-theme={effectiveTheme}>
+        {authScreen}
         {toastMessage && (
           <div className="system-toast-banner">
             <span>{toastMessage}</span>
@@ -717,18 +770,45 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 3. Citizen Dashboard
+  // 3. Citizen Onboarding & Dashboard
   if (role === 'CITIZEN') {
     const effectiveCitizenProfile: CitizenProfile = citizenProfile || {
-      id: authSession?.dispatcherBadge || authSession?.userLabel || 'citizen',
+      id: authSession?.userId || authSession?.userLabel || 'citizen',
       name: authSession?.userLabel || 'Citizen',
-      phone: authSession?.dispatcherBadge || '+91 9845000000',
+      phone: authSession?.citizenProfile?.phone || '',
       age: 30,
       gender: 'PREFER_NOT_TO_SAY',
       diseases: [],
       allergies: [],
       registeredAt: new Date().toISOString(),
     };
+
+    if (authSession.profileCompleted === false || currentPath === '/onboarding') {
+      return (
+        <div className="aegis-app" data-theme={effectiveTheme}>
+          <CitizenOnboarding
+            initialProfile={effectiveCitizenProfile}
+            onComplete={(completedProfile) => {
+              setCitizenProfile(completedProfile);
+              setAuthSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      userLabel: completedProfile.name,
+                      profileCompleted: true,
+                      citizenProfile: completedProfile,
+                    }
+                  : prev
+              );
+              navigateTo('/home');
+              setToastMessage('Profile completed. Citizen SOS portal unlocked.');
+              setTimeout(() => setToastMessage(null), 3500);
+            }}
+          />
+        </div>
+      );
+    }
+
     return (
       <div className="aegis-app" data-theme={effectiveTheme}>
         <CitizenDashboard
@@ -739,7 +819,7 @@ const AppContent: React.FC = () => {
           dispatches={data.dispatches}
           onRequestSOS={async (sosData) => {
             try {
-              const created = await dataSource.createEmergency({
+              await dataSource.createEmergency({
                 type: sosData.type,
                 priority: 'CRITICAL',
                 status: 'PENDING_DISPATCH',
@@ -752,50 +832,56 @@ const AppContent: React.FC = () => {
                 patientCount: 1,
               });
               audioSystem.playCriticalIncidentChime();
-              setToastMessage('Emergency SOS registered in CAD database. Dispatching nearest first responder...');
+              setToastMessage('Emergency SOS registered in CAD database. Dispatchers notified immediately.');
               setTimeout(() => setToastMessage(null), 5000);
               await fetchDashboard();
-              await fetchAuditLogs();
-              if (created?.id) {
-                await handleAutoAssign(created.id);
-              }
             } catch (err: any) {
               setToastMessage(`SOS Request Error: ${err.message}`);
               setTimeout(() => setToastMessage(null), 5000);
             }
           }}
           onCancelSOS={async (emgId) => {
-            const activeDispatch = (data.dispatches || []).find((d) => d.emergencyId === emgId);
-            if (activeDispatch) {
-              await handleAdvanceStatus(activeDispatch, 'CANCELLED');
-            } else {
-              try {
-                await dataSource.updateEmergencyStatus(emgId, 'CANCELLED', 'Citizen SOS Cancel');
-              } catch {}
-            }
+            try {
+              await dataSource.updateEmergencyStatus(emgId, 'CANCELLED', 'Citizen SOS Cancel');
+            } catch {}
             await fetchDashboard();
-            await fetchAuditLogs();
             setToastMessage('Emergency request cancelled and CAD notified.');
             setTimeout(() => setToastMessage(null), 4000);
           }}
-          onUpdateProfile={(updated) => {
+          onUpdateProfile={async (updated) => {
             setCitizenProfile(updated);
-            if (authSession) {
-              const nextSession = {
-                ...authSession,
-                userLabel: updated.name,
-                citizenProfile: updated,
-                subLabel: `Citizen Profile · Blood: ${updated.bloodGroup || 'O+'}`,
-              };
-              setAuthSession(nextSession);
-              try {
-                localStorage.setItem(`aegis.${mode.toLowerCase()}.auth_session`, JSON.stringify(nextSession));
-              } catch {}
-            }
+            try {
+              const saved = await dataSource.updateCitizenOnboardingProfile({
+                fullName: updated.name,
+                dateOfBirth: updated.dateOfBirth,
+                bloodGroup: updated.bloodGroup,
+                conditions: updated.diseases,
+                allergies: updated.allergies,
+                emergencyContacts:
+                  updated.emergencyContacts && updated.emergencyContacts.length > 0
+                    ? updated.emergencyContacts
+                    : updated.emergencyContactName && updated.emergencyContactPhone
+                    ? [{ name: updated.emergencyContactName, relationship: 'Emergency', phoneE164: updated.emergencyContactPhone }]
+                    : [],
+                consentAccepted: true,
+              });
+              setCitizenProfile(saved.citizenProfile);
+            } catch {}
+            setAuthSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    userLabel: updated.name,
+                    profileCompleted: true,
+                    citizenProfile: updated,
+                  }
+                : prev
+            );
             setToastMessage('Medical profile updated successfully.');
             setTimeout(() => setToastMessage(null), 3500);
           }}
           onLogout={handleLogout}
+          onLogoutAll={handleLogoutAll}
         />
         {toastMessage && (
           <div className="system-toast-banner">
@@ -807,8 +893,8 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 4. Paramedic / Ambulance Driver MDT Dashboard
-  if (role === 'DRIVER' || role === 'PARAMEDIC') {
+  // 4. Paramedic / Responder MDT Dashboard
+  if (role === 'DRIVER' || role === 'PARAMEDIC' || role === 'RESPONDER') {
     return (
       <div className="aegis-app" data-theme={effectiveTheme}>
         {currentDriverAmbulance ? (
@@ -995,7 +1081,6 @@ const AppContent: React.FC = () => {
                 onSelectEmergency={handleSelectEmergency}
                 onAutoAssign={handleAutoAssign}
                 onAutoAssignNext={handleAutoAssignNext}
-                onResetData={handleResetData}
               />
             )}
 
@@ -1029,7 +1114,35 @@ const AppContent: React.FC = () => {
               <HospitalList
                 hospitals={data.hospitals}
                 searchQuery={searchQuery}
-                onSelectHospital={(h) => setSelectedHospitalId(h.id)}
+                onSelectHospital={async (h) => {
+                  const activeDispatches = (data.dispatches || []).filter(
+                    (d) => !['COMPLETED', 'CANCELLED', 'RESOLVED', 'CLOSED'].includes((d.status || '').toUpperCase())
+                  );
+                  const targetDispatch =
+                    activeMissionDispatch || (activeDispatches.length === 1 ? activeDispatches[0] : null);
+                  if (!targetDispatch) {
+                    setToastMessage(
+                      activeDispatches.length > 1
+                        ? `Select a mission in the Missions tab first to assign ${h.name} as destination.`
+                        : `No active dispatch to assign ${h.name} to.`
+                    );
+                    if (activeDispatches.length > 1) setActiveTab('MISSIONS');
+                    setTimeout(() => setToastMessage(null), 4000);
+                    return;
+                  }
+                  try {
+                    await dataSource.reassignHospital(targetDispatch.id, h.id);
+                    setSelectedDispatchId(targetDispatch.id);
+                    fetchRoute(targetDispatch.id);
+                    fetchDashboard();
+                    fetchAuditLogs();
+                    setToastMessage(`Destination hospital updated to ${h.name}.`);
+                    setTimeout(() => setToastMessage(null), 4000);
+                  } catch (err: any) {
+                    setToastMessage(`Failed to assign hospital: ${err.message}`);
+                    setTimeout(() => setToastMessage(null), 4000);
+                  }
+                }}
               />
             )}
           </div>

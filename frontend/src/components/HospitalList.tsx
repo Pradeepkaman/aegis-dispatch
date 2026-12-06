@@ -108,9 +108,9 @@ export const HospitalList: React.FC<HospitalListProps> = ({
               const icuAvail = hosp.icuBedsAvailable ?? 5;
               const traumaAvail = hosp.traumaBaysAvailable ?? 3;
               const erAvail = hosp.availableBeds ?? 48;
-              const totalEr = 250;
-              const totalIcu = 30;
-              const totalTrauma = 10;
+              const totalEr = hosp.totalBeds ?? 160;
+              const totalIcu = hosp.icuBedsTotal ?? 28;
+              const totalTrauma = hosp.traumaBaysTotal ?? 10;
 
               return (
                 <div

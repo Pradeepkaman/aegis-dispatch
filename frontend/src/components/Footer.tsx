@@ -319,7 +319,7 @@ export const Footer: React.FC<FooterProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           <span style={{ color: 'var(--md-sys-color-outline)' }}>|</span>
           <span style={{ fontSize: '11px', color: 'var(--md-sys-color-text-secondary)', opacity: 0.8 }}>
-            v1.0.0
+            v2.0
           </span>
         </div>
       </footer>

@@ -13,6 +13,8 @@ import java.util.*;
 @Service
 public class JwtService {
 
+    private static final PasswordHashingService PASSWORD_HASHER = new PasswordHashingService();
+
     private final String secretKey;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -21,40 +23,44 @@ public class JwtService {
     }
 
     public static String hashPassword(String rawPassword) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(("aegis_salt_2026_" + rawPassword).getBytes(StandardCharsets.UTF_8));
-            StringBuilder hexString = new StringBuilder();
-            for (byte b : hash) {
-                String hex = Integer.toHexString(0xff & b);
-                if (hex.length() == 1) hexString.append('0');
-                hexString.append(hex);
-            }
-            return hexString.toString();
-        } catch (Exception e) {
-            throw new RuntimeException("Error hashing password", e);
-        }
+        return PASSWORD_HASHER.hash(rawPassword);
     }
 
     public static boolean verifyPassword(String rawPassword, String hashedPassword) {
-        if (rawPassword == null || hashedPassword == null) return false;
-        return hashPassword(rawPassword).equalsIgnoreCase(hashedPassword);
+        return PASSWORD_HASHER.verify(rawPassword, hashedPassword);
     }
 
     public String generateToken(String username, String role, String userLabel, String vehicleId, String hospitalId) {
+        return generateAccessToken(null, username, role, hospitalId, null, userLabel, vehicleId, hospitalId, 900);
+    }
+
+    public String generateAccessToken(
+            UUID userId,
+            String subject,
+            String role,
+            String orgId,
+            UUID sessionId,
+            String userLabel,
+            String vehicleId,
+            String hospitalId,
+            long ttlSeconds
+    ) {
         try {
-            long now = System.currentTimeMillis();
-            long exp = now + (24 * 3600 * 1000); // 24 hours
+            long nowSec = System.currentTimeMillis() / 1000L;
+            long expSec = nowSec + ttlSeconds;
 
             Map<String, Object> header = Map.of("alg", "HS256", "typ", "JWT");
             Map<String, Object> claims = new LinkedHashMap<>();
-            claims.put("sub", username);
+            claims.put("sub", subject);
+            if (userId != null) claims.put("userId", userId.toString());
             claims.put("role", role);
-            claims.put("userLabel", userLabel);
+            if (orgId != null) claims.put("org_id", orgId);
+            if (sessionId != null) claims.put("session_id", sessionId.toString());
+            if (userLabel != null) claims.put("userLabel", userLabel);
             if (vehicleId != null) claims.put("vehicleId", vehicleId);
             if (hospitalId != null) claims.put("hospitalId", hospitalId);
-            claims.put("iat", now / 1000);
-            claims.put("exp", exp / 1000);
+            claims.put("iat", nowSec);
+            claims.put("exp", expSec);
 
             String encodedHeader = Base64.getUrlEncoder().withoutPadding().encodeToString(objectMapper.writeValueAsBytes(header));
             String encodedClaims = Base64.getUrlEncoder().withoutPadding().encodeToString(objectMapper.writeValueAsBytes(claims));
@@ -66,6 +72,28 @@ public class JwtService {
         }
     }
 
+    public String generateScopedToken(String subject, String purpose, Map<String, Object> extraClaims, long ttlSeconds) {
+        try {
+            long nowSec = System.currentTimeMillis() / 1000L;
+            Map<String, Object> header = Map.of("alg", "HS256", "typ", "JWT");
+            Map<String, Object> claims = new LinkedHashMap<>();
+            claims.put("sub", subject);
+            claims.put("purpose", purpose);
+            if (extraClaims != null) {
+                claims.putAll(extraClaims);
+            }
+            claims.put("iat", nowSec);
+            claims.put("exp", nowSec + ttlSeconds);
+
+            String encodedHeader = Base64.getUrlEncoder().withoutPadding().encodeToString(objectMapper.writeValueAsBytes(header));
+            String encodedClaims = Base64.getUrlEncoder().withoutPadding().encodeToString(objectMapper.writeValueAsBytes(claims));
+            String signature = sign(encodedHeader + "." + encodedClaims);
+            return encodedHeader + "." + encodedClaims + "." + signature;
+        } catch (Exception e) {
+            throw new RuntimeException("Error generating scoped token", e);
+        }
+    }
+
     public Map<String, Object> validateAndExtractClaims(String token) {
         if (token == null || token.isBlank()) return null;
         try {
@@ -74,7 +102,7 @@ public class JwtService {
 
             String content = parts[0] + "." + parts[1];
             String expectedSig = sign(content);
-            if (!expectedSig.equals(parts[2])) {
+            if (!MessageDigest.isEqual(expectedSig.getBytes(StandardCharsets.UTF_8), parts[2].getBytes(StandardCharsets.UTF_8))) {
                 return null;
             }
 
@@ -83,8 +111,8 @@ public class JwtService {
             Map<String, Object> claims = objectMapper.readValue(decodedClaims, Map.class);
 
             long exp = ((Number) claims.get("exp")).longValue();
-            if (System.currentTimeMillis() / 1000 > exp) {
-                return null; // Expired
+            if (System.currentTimeMillis() / 1000L > exp) {
+                return null;
             }
 
             return claims;

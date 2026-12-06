@@ -4,12 +4,10 @@ import { API_BASE } from '../config';
 
 interface BackendUnreachableScreenProps {
   onRetry: () => Promise<boolean>;
-  onOpenDemo: () => void;
 }
 
 export const BackendUnreachableScreen: React.FC<BackendUnreachableScreenProps> = ({
   onRetry,
-  onOpenDemo,
 }) => {
   const [isRetrying, setIsRetrying] = useState(false);
   const [countdown, setCountdown] = useState(8);
@@ -102,7 +100,7 @@ export const BackendUnreachableScreen: React.FC<BackendUnreachableScreenProps> =
                 margin: 0,
               }}
             >
-              The real backend is currently unreachable. Live mode does not silently fall back to synthetic data.
+              Unable to connect to the Aegis Dispatch server. Please check your network or verify the backend service is running.
             </p>
           </Stack>
 
@@ -136,16 +134,6 @@ export const BackendUnreachableScreen: React.FC<BackendUnreachableScreenProps> =
               onClick={triggerRetry}
             >
               Retry connection
-            </Button>
-
-            <Button
-              variant="text"
-              size="standard"
-              fullWidth
-              icon="play_circle"
-              onClick={onOpenDemo}
-            >
-              Open demo mode (in-browser synthetic simulation)
             </Button>
           </Stack>
         </Stack>

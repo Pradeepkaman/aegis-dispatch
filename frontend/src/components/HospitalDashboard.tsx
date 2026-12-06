@@ -105,6 +105,16 @@ export const HospitalDashboard: React.FC<HospitalDashboardProps> = ({
     status !== initialStatus ||
     readinessDirty;
 
+  // Sync live backend bed/status updates when operator has no unsaved local edits
+  useEffect(() => {
+    if (!isDirty) {
+      setAvailableBeds(initialAvailableBeds);
+      setIcuBedsAvailable(initialIcuBeds);
+      setTraumaBaysAvailable(initialTraumaBays);
+      setStatus(initialStatus as any);
+    }
+  }, [hospital.id, initialAvailableBeds, initialIcuBeds, initialTraumaBays, initialStatus]);
+
   const totalBeds = hospital.totalBeds ?? 160;
   const totalIcu = hospital.icuBedsTotal ?? 28;
   const totalTrauma = hospital.traumaBaysTotal ?? 10;
@@ -151,7 +161,7 @@ export const HospitalDashboard: React.FC<HospitalDashboardProps> = ({
   };
 
   // Facility name display
-  const facilityName = hospital.name || 'Demo City Hospital';
+  const facilityName = hospital.name || 'Emergency Department';
 
   return (
     <div

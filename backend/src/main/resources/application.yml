@@ -44,13 +44,39 @@ management:
       show-details: always
 
 app:
-  jwt-secret: ${JWT_SECRET:AegisDispatchSuperSecretKeyForJwtAuthenticationTokens2026!}
+  env: ${APP_ENV:${NODE_ENV:development}}
+  frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:5173}
+  jwt:
+    secret: ${JWT_SECRET:${AEGIS_JWT_SECRET:aegis-dispatch-super-secure-production-jwt-hmac-sha256-secret-key-2026}}
+  otp:
+    provider: ${OTP_PROVIDER:mock}
+    email-provider: ${EMAIL_OTP_PROVIDER:mock}
+    hmac-secret: ${OTP_HMAC_SECRET:${JWT_SECRET:aegis-otp-hmac-secret-2026-change-in-prod}}
+    country-allowlist: ${OTP_COUNTRY_ALLOWLIST:+91}
+    daily-per-number-cap: ${OTP_DAILY_PER_NUMBER_CAP:15}
+    daily-global-cap: ${OTP_DAILY_GLOBAL_CAP:2000}
+    sms-app-hash: ${SMS_APP_HASH:}
+    captcha-enabled: ${CAPTCHA_ENABLED:false}
+    captcha-secret: ${TURNSTILE_SECRET_KEY:}
+    dlt-entity-id: ${DLT_ENTITY_ID:}
+    dlt-template-id: ${DLT_TEMPLATE_ID:}
+    sms-sender-id: ${SMS_SENDER_ID:AEGISS}
+    msg91-auth-key: ${MSG91_AUTH_KEY:}
+    resend-api-key: ${RESEND_API_KEY:}
+    email-from: ${EMAIL_FROM:no-reply@aegisdispatch.org}
+  auth:
+    mfa-encryption-key: ${MFA_ENCRYPTION_KEY:${JWT_SECRET:aegis-mfa-aes-gcm-key-2026}}
+    responder-phone-pin-enabled: ${RESPONDER_PHONE_PIN_ENABLED:true}
+    admin-allowed-ips: ${ADMIN_ALLOWED_IPS:}
+    cookie-secure: ${COOKIE_SECURE:false}
   osrm-base-url: ${OSRM_BASE_URL:http://router.project-osrm.org}
   admin:
-    default-username: ${AEGIS_ADMIN_USERNAME:admin}
-    default-password: ${AEGIS_ADMIN_PASSWORD:Aegis@Admin2026!}
-  cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:${CORS_ORIGIN:http://localhost:5173,http://localhost:8080,http://127.0.0.1:5173,http://127.0.0.1:8080,http://172.20.10.2:5173,http://172.20.10.2:8080}}
-  cors-origin: ${CORS_ORIGIN:http://localhost:5173}
+    username: ${AEGIS_ADMIN_USERNAME:admin}
+    email: ${AEGIS_ADMIN_EMAIL:admin@aegis.local}
+    password: ${AEGIS_ADMIN_PASSWORD:Admin@Aegis2026}
+    totp-secret: ${AEGIS_ADMIN_TOTP_SECRET:}
+  cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:${CORS_ORIGIN:http://localhost:5173,http://localhost:8080,http://127.0.0.1:5173,http://127.0.0.1:8080,http://172.20.10.2:5173,http://172.20.10.2:8080,https://*.onrender.com,https://*.run.app}}
+  cors-origin: ${CORS_ORIGIN:http://localhost:5173,http://localhost:8080,http://127.0.0.1:5173,http://127.0.0.1:8080,https://*.onrender.com,https://*.run.app}
   stale-seconds: ${STALE_SECONDS:60}
   dispatch:
     eta-weight: ${ETA_WEIGHT:0.30}

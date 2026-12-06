@@ -25,6 +25,8 @@ import {
   joinNonEmpty,
 } from '../utils/formatters';
 import { API_BASE } from '../config';
+import { getAccessToken } from '../services/AuthStore';
+import { useMode } from '../services/ModeProvider';
 
 interface AdminDashboardProps {
   onLogout: () => void;
@@ -71,10 +73,17 @@ interface HospitalRow {
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, userLabel }) => {
-  const [activeTab, setActiveTab] = useState<'USERS' | 'UNITS' | 'HOSPITALS'>('USERS');
+  const { dataSource } = useMode();
+  const [activeTab, setActiveTab] = useState<'USERS' | 'INVITES' | 'UNITS' | 'HOSPITALS' | 'AUDIT'>('USERS');
   const [users, setUsers] = useState<UserRow[]>([]);
   const [ambulances, setAmbulances] = useState<AmbulanceRow[]>([]);
   const [hospitals, setHospitals] = useState<HospitalRow[]>([]);
+  const [invites, setInvites] = useState<any[]>([]);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<'DISPATCHER' | 'RESPONDER' | 'HOSPITAL_STAFF'>('DISPATCHER');
+  const [inviteOrgId, setInviteOrgId] = useState('');
+  const [lastCreatedInviteUrl, setLastCreatedInviteUrl] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -163,7 +172,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, userLa
   };
 
   const getAuthHeader = (): Record<string, string> => {
-    const token = localStorage.getItem('aegis.live.token');
+    const token = getAccessToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
 
@@ -173,31 +182,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, userLa
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', ...getAuthHeader() };
       if (activeTab === 'USERS') {
-        const res = await fetch(`${API_BASE}/admin/users`, { headers });
+        const res = await fetch(`${API_BASE}/admin/users`, { headers, credentials: 'include' });
         if (res.ok) {
           setUsers(await res.json());
         } else {
           setError('Failed to fetch user accounts');
         }
       } else if (activeTab === 'UNITS') {
-        const res = await fetch(`${API_BASE}/admin/ambulances`, { headers });
+        const res = await fetch(`${API_BASE}/admin/ambulances`, { headers, credentials: 'include' });
         if (res.ok) {
           setAmbulances(await res.json());
         } else {
           setError('Failed to fetch fleet units');
         }
       } else if (activeTab === 'HOSPITALS') {
-        const res = await fetch(`${API_BASE}/admin/hospitals`, { headers });
+        const res = await fetch(`${API_BASE}/admin/hospitals`, { headers, credentials: 'include' });
         if (res.ok) {
           setHospitals(await res.json());
         } else {
           setError('Failed to fetch hospitals');
         }
+      } else if (activeTab === 'INVITES') {
+        const list = await dataSource.listStaffInvites();
+        setInvites(list);
+      } else if (activeTab === 'AUDIT') {
+        const logs = await dataSource.getSecurityAuditLogs();
+        setAuditLogs(logs);
       }
     } catch (e: any) {
       setError(e.message || 'Error connecting to admin service');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleSendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLastCreatedInviteUrl(null);
+    try {
+      const res = await dataSource.createStaffInvite(inviteEmail.trim(), inviteRole, inviteOrgId.trim() || undefined);
+      setLastCreatedInviteUrl(res.inviteUrl);
+      setInviteEmail('');
+      setInvites(await dataSource.listStaffInvites());
+    } catch (err: any) {
+      setError(err?.message || 'Unable to create invitation.');
     }
   };
 
@@ -852,8 +881,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, userLa
           <Tabs
             tabs={[
               { id: 'USERS', label: 'Staff & User Accounts', icon: 'group', badge: users.length },
+              { id: 'INVITES', label: 'Staff Invitations', icon: 'mail', badge: invites.length },
               { id: 'UNITS', label: 'Ambulance Fleet', icon: 'ambulance', badge: ambulances.length },
               { id: 'HOSPITALS', label: 'Hospitals & ED Facilities', icon: 'local_hospital', badge: hospitals.length },
+              { id: 'AUDIT', label: 'Security Audit Log', icon: 'policy', badge: auditLogs.length },
             ]}
             activeTab={activeTab}
             onChange={handleTabChange}
@@ -1232,6 +1263,128 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, userLa
                     ))}
                   </div>
                 )}
+              </Card>
+            )}
+
+            {/* TAB: STAFF INVITES */}
+            {activeTab === 'INVITES' && (
+              <Card padding={24}>
+                <h2 style={{ fontSize: '16px', fontWeight: 600, margin: '0 0 12px 0' }}>
+                  Invite-Only Staff Onboarding (48h Single-Use Links)
+                </h2>
+                <form
+                  onSubmit={handleSendInvite}
+                  style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: '10px', marginBottom: '16px', alignItems: 'end' }}
+                >
+                  <Field
+                    label="Staff Work Email"
+                    type="email"
+                    placeholder="dispatcher@aegis.org"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    required
+                  />
+                  <Select
+                    label="Role"
+                    value={inviteRole}
+                    onChange={(v) => setInviteRole(v as any)}
+                    options={[
+                      { value: 'DISPATCHER', label: 'Dispatcher' },
+                      { value: 'RESPONDER', label: 'Responder' },
+                      { value: 'HOSPITAL_STAFF', label: 'Hospital Staff' },
+                    ]}
+                  />
+                  <Field
+                    label="Org / Hospital ID"
+                    placeholder="Optional / Hospital UUID"
+                    value={inviteOrgId}
+                    onChange={(e) => setInviteOrgId(e.target.value)}
+                  />
+                  <Button variant="filled" type="submit" icon="send">
+                    Send Invite
+                  </Button>
+                </form>
+
+                {lastCreatedInviteUrl && (
+                  <div
+                    data-testid="created-invite-banner"
+                    style={{
+                      padding: '12px 16px',
+                      borderRadius: '10px',
+                      backgroundColor: '#E8F5E9',
+                      border: '1px solid #A5D6A7',
+                      marginBottom: '16px',
+                      fontSize: '12px',
+                    }}
+                  >
+                    <strong>48h Single-Use Invitation Link Created:</strong>{' '}
+                    <code style={{ wordBreak: 'break-all' }}>{lastCreatedInviteUrl}</code>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {invites.map((inv) => (
+                    <div
+                      key={inv.id}
+                      style={{
+                        padding: '12px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--md-sys-color-outline-variant)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: '13px',
+                      }}
+                    >
+                      <div>
+                        <strong>{inv.email}</strong> • {inv.role} {inv.orgId ? `(${inv.orgId})` : ''}
+                        <div style={{ fontSize: '11px', color: 'var(--md-sys-color-text-secondary)' }}>
+                          Expires: {new Date(inv.expiresAt).toLocaleString()}
+                        </div>
+                      </div>
+                      <StatusChip
+                        label={inv.status}
+                        tone={inv.status === 'ACCEPTED' ? 'success' : inv.status === 'EXPIRED' ? 'error' : 'info'}
+                        size="small"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            {/* TAB: SECURITY AUDIT LOG */}
+            {activeTab === 'AUDIT' && (
+              <Card padding={24}>
+                <h2 style={{ fontSize: '16px', fontWeight: 600, margin: '0 0 12px 0' }}>
+                  Immutable Authentication & Security Event Stream
+                </h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '520px', overflowY: 'auto' }}>
+                  {auditLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--md-sys-color-outline-variant)',
+                        fontSize: '12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                      }}
+                    >
+                      <div>
+                        <strong>{log.action}</strong> — {log.actor} {log.target ? `-> ${log.target}` : ''}
+                        <div style={{ fontSize: '11px', color: 'var(--md-sys-color-text-secondary)' }}>
+                          IP: {log.ip || 'local'} {log.metadata ? `• ${log.metadata}` : ''}
+                        </div>
+                      </div>
+                      <span style={{ fontSize: '11px', color: 'var(--md-sys-color-text-secondary)', whiteSpace: 'nowrap' }}>
+                        {log.createdAt ? new Date(log.createdAt).toLocaleString() : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </Card>
             )}
           </div>

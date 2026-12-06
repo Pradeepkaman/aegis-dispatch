@@ -13,7 +13,6 @@ interface EmergencyQueueProps {
   onSelectEmergency: (e: Emergency) => void;
   onAutoAssign?: (emergencyId: string) => void;
   onAutoAssignNext?: () => void;
-  onResetData?: () => void;
   onClearSearch?: () => void;
 }
 
@@ -25,7 +24,6 @@ export const EmergencyQueue: React.FC<EmergencyQueueProps> = ({
   searchQuery = '',
   onSelectEmergency,
   onAutoAssign,
-  onResetData,
   onClearSearch,
 }) => {
   const [filter, setFilter] = useState<FilterType>('ALL');
@@ -174,16 +172,6 @@ export const EmergencyQueue: React.FC<EmergencyQueueProps> = ({
                     Reset filters
                   </Button>
                 )}
-                {onResetData && (
-                  <Button
-                    variant="outlined"
-                    size="standard"
-                    icon="refresh"
-                    onClick={onResetData}
-                  >
-                    Restore demo incidents
-                  </Button>
-                )}
               </div>
             }
           />
@@ -191,7 +179,9 @@ export const EmergencyQueue: React.FC<EmergencyQueueProps> = ({
           filtered.map((em) => {
             const isSelected = selectedEmergency?.id === em.id;
             const isPending = em.status === 'PENDING_DISPATCH' || em.status === 'CREATED';
-            const shortId = em.id.startsWith('em-') ? em.id : `INC-${em.id.slice(0, 6)}`;
+            const shortId = em.id.startsWith('em-')
+              ? em.id
+              : `INC-${em.id.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase()}`;
 
             return (
               <Card

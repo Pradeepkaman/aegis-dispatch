@@ -37,6 +37,9 @@ public class DispatchController {
     private final com.aegisdispatch.service.PredictiveStagingService predictiveStagingService;
     private final org.springframework.core.env.Environment environment;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aegisdispatch.service.JwtService jwtService;
+
     public DispatchController(
             EmergencyRepository emergencies,
             AmbulanceRepository ambulances,
@@ -79,15 +82,29 @@ public class DispatchController {
         // Disk snapshots removed per feature audit
     }
 
+    private boolean isAuthenticated(String authHeader) {
+        if (jwtService == null) return true;
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) return false;
+        return jwtService.validateAndExtractClaims(authHeader.substring(7)) != null;
+    }
+
+    @GetMapping("/health")
+    public Map<String, Object> health() {
+        return Map.of("status", "UP", "timestamp", Instant.now().toString());
+    }
+
     @GetMapping("/dashboard")
-    public Map<String, Object> dashboard() {
-        return Map.of(
+    public ResponseEntity<?> dashboard(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (!isAuthenticated(authHeader)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Authentication required"));
+        }
+        return ResponseEntity.ok(Map.of(
                 "emergencies", emergencies.findAllByOrderByCreatedAtDesc(),
                 "ambulances", ambulances.findAll(),
                 "hospitals", hospitals.findAll(),
                 "dispatches", dispatches.findAllByOrderByAssignedAtDesc(),
                 "activeSimulations", simulationService.getActiveSimulations()
-        );
+        ));
     }
 
     @GetMapping("/emergencies/{id}/candidates")
@@ -224,15 +241,29 @@ public class DispatchController {
         double eta = candidate != null ? (Double) candidate.get("etaMinutes") : 8.0;
         double score = candidate != null ? (Double) candidate.get("score") : 0.85;
 
+        Hospital assignedHosp = null;
+        String hidStr = body.get("hospitalId");
+        if (hidStr != null && !hidStr.isBlank()) {
+            try {
+                assignedHosp = hospitals.findById(UUID.fromString(hidStr)).orElse(null);
+            } catch (Exception ignored) {}
+        }
+        if (assignedHosp == null) {
+            assignedHosp = selectBestHospital(e);
+        }
+
         Dispatch d = new Dispatch();
         d.setId(UUID.randomUUID());
         d.setEmergencyId(eid);
         d.setAmbulanceId(aid);
-        d.setDispatcherName(body.getOrDefault("dispatcher", "Demo Dispatcher"));
+        d.setDispatcherName(body.getOrDefault("dispatcher", "CAD Dispatcher"));
         d.setStatus("DISPATCHED");
         d.setDistanceKm(dist);
         d.setEtaMinutes(eta);
         d.setScore(score);
+        if (assignedHosp != null) {
+            d.setHospitalId(assignedHosp.getId());
+        }
         d.setAssignedAt(Instant.now());
         dispatches.save(d);
 
@@ -260,6 +291,11 @@ public class DispatchController {
 
         ws.broadcast(String.format("{\"event\":\"AMBULANCE_ASSIGNED\",\"dispatchId\":\"%s\",\"emergencyId\":\"%s\",\"ambulanceId\":\"%s\"}",
                 d.getId(), eid, aid));
+
+        if (assignedHosp != null) {
+            ws.broadcast(String.format("{\"event\":\"HOSPITAL_SELECTED\",\"dispatchId\":\"%s\",\"hospitalId\":\"%s\",\"hospitalName\":\"%s\"}",
+                    d.getId(), assignedHosp.getId(), assignedHosp.getName()));
+        }
 
         triggerAutoSave("AMBULANCE_ASSIGNED");
         return ResponseEntity.ok(d);
@@ -469,8 +505,11 @@ public class DispatchController {
     }
 
     @GetMapping("/audit")
-    public Object audit() {
-        return auditRepo.findAll();
+    public ResponseEntity<?> audit(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (!isAuthenticated(authHeader)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Authentication required"));
+        }
+        return ResponseEntity.ok(auditRepo.findAll());
     }
 
     @GetMapping("/hospitals")
@@ -485,6 +524,35 @@ public class DispatchController {
             return ResponseEntity.badRequest().body(Map.of("error", "emergencyId is required"));
         }
         return autoAssign(UUID.fromString(eid), body);
+    }
+
+    private Hospital selectBestHospital(Emergency e) {
+        List<Hospital> allHosp = hospitals.findAll();
+        Hospital bestHosp = null;
+        double bestHospScore = -Double.MAX_VALUE;
+
+        for (Hospital h : allHosp) {
+            if ("FULL".equalsIgnoreCase(h.getStatus()) || "DIVERSION".equalsIgnoreCase(h.getStatus())) {
+                continue;
+            }
+            double hScore = 0.5;
+            if (h.isEmergencyDepartment()) hScore += 0.2;
+            if ("CARDIAC".equalsIgnoreCase(e.getType()) && h.isCardiacServices()) hScore += 0.3;
+            if ("TRAUMA".equalsIgnoreCase(e.getType()) && h.getTraumaBaysAvailable() > 0) hScore += 0.3;
+            if (h.isIcuAvailable() && h.getIcuBedsAvailable() > 0) hScore += 0.2;
+
+            double distToH = Math.hypot(h.getLatitude() - e.getLatitude(), h.getLongitude() - e.getLongitude()) * 111.0;
+            hScore -= (distToH * 0.05);
+
+            if (hScore > bestHospScore) {
+                bestHospScore = hScore;
+                bestHosp = h;
+            }
+        }
+        if (bestHosp == null && !allHosp.isEmpty()) {
+            bestHosp = allHosp.get(0);
+        }
+        return bestHosp;
     }
 
     @PostMapping("/emergencies/{id}/auto-assign")
@@ -510,26 +578,7 @@ public class DispatchController {
         double eta = (Double) bestCandidate.get("etaMinutes");
         double score = (Double) bestCandidate.get("score");
 
-        // Optimal Hospital matching
-        List<Hospital> allHosp = hospitals.findAll();
-        Hospital bestHosp = null;
-        double bestHospScore = -1.0;
-
-        for (Hospital h : allHosp) {
-            double hScore = 0.5;
-            if (h.isEmergencyDepartment()) hScore += 0.2;
-            if ("CARDIAC".equalsIgnoreCase(e.getType()) && h.isCardiacServices()) hScore += 0.3;
-            if ("TRAUMA".equalsIgnoreCase(e.getType()) && h.getTraumaBaysAvailable() > 0) hScore += 0.3;
-            if (h.isIcuAvailable() && h.getIcuBedsAvailable() > 0) hScore += 0.2;
-
-            double distToH = Math.hypot(h.getLatitude() - e.getLatitude(), h.getLongitude() - e.getLongitude()) * 111.0;
-            hScore -= (distToH * 0.05);
-
-            if (hScore > bestHospScore) {
-                bestHospScore = hScore;
-                bestHosp = h;
-            }
-        }
+        Hospital bestHosp = selectBestHospital(e);
 
         Dispatch d = new Dispatch();
         d.setId(UUID.randomUUID());
@@ -654,32 +703,53 @@ public class DispatchController {
     @PostMapping("/ai/triage")
     public ResponseEntity<?> triageIncident(@RequestBody Map<String, String> body) {
         String desc = body.getOrDefault("description", "").toLowerCase();
-        String type = body.getOrDefault("type", "ACCIDENT").toUpperCase();
+        String rawType = body.getOrDefault("type", body.getOrDefault("emergencyType", "ACCIDENT"));
+        String type = (rawType == null || rawType.isBlank() ? "ACCIDENT" : rawType).toUpperCase();
 
         String priority;
         String esi;
         String requiredUnit;
+        String suggestedType = type;
         List<String> protocol = new ArrayList<>();
 
-        if (desc.contains("chest") || desc.contains("cardiac") || desc.contains("heart") || desc.contains("infarct") || "CARDIAC".equals(type)) {
+        boolean isCardiac = "CARDIAC".equals(type)
+                || desc.contains("chest") || desc.contains("cardiac") || desc.contains("heart")
+                || desc.contains("infarct") || desc.contains("cpr") || desc.contains("arrest")
+                || desc.contains("pulseless") || desc.contains("collapsed") || desc.contains("unresponsive")
+                || desc.contains("stemi") || desc.contains("angina");
+
+        boolean isTrauma = "TRAUMA".equals(type)
+                || desc.contains("bleed") || desc.contains("unconscious") || desc.contains("trauma")
+                || desc.contains("collision") || desc.contains("crash") || desc.contains("fracture")
+                || desc.contains("hemorrhage") || desc.contains("stroke") || desc.contains("seizure");
+
+        boolean isBreathing = "BREATHING".equals(type)
+                || desc.contains("breath") || desc.contains("asthma") || desc.contains("chok")
+                || desc.contains("dyspnea") || desc.contains("cyanotic") || desc.contains("spo2")
+                || desc.contains("respiratory") || desc.contains("wheez");
+
+        if (isCardiac) {
             priority = "CRITICAL";
             esi = "Level 1 - Resuscitation";
+            suggestedType = "CARDIAC";
             requiredUnit = "ALS (Advanced Life Support)";
+            protocol.add("Initiate immediate CPR / AED rhythm check if unresponsive");
             protocol.add("Acquire 12-lead ECG & transmit to receiving ED");
-            protocol.add("Administer chewable Aspirin 325mg if not contraindicated");
-            protocol.add("Establish bilateral 18G IV lines with saline lock");
+            protocol.add("Administer chewable Aspirin 325mg if conscious and not contraindicated");
             protocol.add("Alert Hospital Cardiac Cath Lab for rapid STEMI activation");
-        } else if (desc.contains("bleed") || desc.contains("unconscious") || desc.contains("trauma") || desc.contains("collision") || "TRAUMA".equals(type)) {
+        } else if (isTrauma) {
             priority = "CRITICAL";
             esi = "Level 1 - Emergent Trauma";
+            suggestedType = "ACCIDENT".equals(type) ? "ACCIDENT" : "TRAUMA";
             requiredUnit = "ALS (Advanced Life Support)";
             protocol.add("Direct pressure hemorrhage control / Tourniquet application");
             protocol.add("C-Spine stabilization and pelvic binder if indicated");
             protocol.add("High-flow 100% O2 via non-rebreather mask");
             protocol.add("Notify Trauma Team: Prepare Trauma Bay 1 & massive transfusion");
-        } else if (desc.contains("breath") || desc.contains("asthma") || desc.contains("chok") || "BREATHING".equals(type)) {
+        } else if (isBreathing) {
             priority = "HIGH";
             esi = "Level 2 - High Risk Respiratory";
+            suggestedType = "BREATHING";
             requiredUnit = "ALS (Advanced Life Support)";
             protocol.add("Continuous SpO2 & End-Tidal CO2 monitoring");
             protocol.add("Nebulized Albuterol/Ipratropium inhalational therapy");
@@ -697,7 +767,7 @@ public class DispatchController {
         return ResponseEntity.ok(Map.of(
                 "priority", priority,
                 "esiLevel", esi,
-                "suggestedType", type,
+                "suggestedType", suggestedType,
                 "requiredUnit", requiredUnit,
                 "protocolChecklist", protocol
         ));
@@ -745,9 +815,10 @@ public class DispatchController {
         if (msg.contains("fleet") || msg.contains("ambulance") || msg.contains("units available")) {
             List<Ambulance> ambList = ambulances.findAll();
             long avail = ambList.stream().filter(a -> "AVAILABLE".equals(a.getStatus())).count();
-            long active = ambList.stream().filter(a -> !"AVAILABLE".equals(a.getStatus()) && !"OUT_OF_SERVICE".equals(a.getStatus())).count();
+            long outOfService = ambList.stream().filter(a -> "OUT_OF_SERVICE".equals(a.getStatus())).count();
+            long active = ambList.size() - avail - outOfService;
             return ResponseEntity.ok(Map.of(
-                    "reply", String.format("Central CAD Fleet Report: %d total vehicles. %d units are READY/AVAILABLE, %d are on active missions, and 1 is out of service. Nearest unit: KA-01-AE-1001 (ALS) at Sector 4.", ambList.size(), avail, active),
+                    "reply", String.format("Central CAD Fleet Report: %d total vehicles. %d units are READY/AVAILABLE, %d are on active missions, and %d out of service.", ambList.size(), avail, active, outOfService),
                     "actionExecuted", "FLEET_QUERY"
             ));
         }
@@ -759,7 +830,7 @@ public class DispatchController {
             int totalIcu = hospList.stream().mapToInt(Hospital::getIcuBedsAvailable).sum();
             int totalTrauma = hospList.stream().mapToInt(Hospital::getTraumaBaysAvailable).sum();
             return ResponseEntity.ok(Map.of(
-                    "reply", String.format("Regional Hospital ED Capacity: %d general beds, %d ICU beds, and %d emergency trauma bays currently open across %d facilities. Aegis City General ED has 7 ICU beds and active Cardiac Cath Lab.", totalAvailBeds, totalIcu, totalTrauma, hospList.size()),
+                    "reply", String.format("Regional Hospital ED Capacity: %d general beds, %d ICU beds, and %d emergency trauma bays currently open across %d facilities.", totalAvailBeds, totalIcu, totalTrauma, hospList.size()),
                     "actionExecuted", "HOSPITAL_QUERY"
             ));
         }
@@ -769,135 +840,6 @@ public class DispatchController {
                 "reply", "Aegis AI Copilot online. I am monitoring live CAD feeds, OSRM road telemetry, weather conditions, and hospital bed capacities. You can ask me to: 'Auto assign next emergency', 'Show fleet readiness', 'Check ICU bed availability', or paste symptoms to run instant clinical triage.",
                 "actionExecuted", "CHAT"
         ));
-    }
-
-    @PostMapping("/simulation/reset")
-    @Transactional
-    public Map<String, Object> reset() {
-        boolean isDemo = java.util.Arrays.asList(environment.getActiveProfiles()).contains("demo") ||
-                         java.util.Arrays.asList(environment.getDefaultProfiles()).contains("demo");
-        if (!isDemo) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Simulation reset is only available in demo mode.");
-        }
-        // 1. Stop all active simulation runners
-        simulationService.stopAllSimulations();
-
-        // 2. Clear dispatches, locations, and audit logs
-        dispatches.deleteAll();
-        locationRepo.deleteAll();
-        auditRepo.deleteAll();
-
-        // 3. Clear existing emergencies and re-seed fresh demo emergencies
-        emergencies.deleteAll();
-
-        Emergency e1 = new Emergency();
-        e1.setId(UUID.fromString("30000000-0000-0000-0000-000000000001"));
-        e1.setCallerName("Demo Caller 1");
-        e1.setPhone("9999999999");
-        e1.setType("ACCIDENT");
-        e1.setPatientCount(1);
-        e1.setPriority("CRITICAL");
-        e1.setDescription("Simulation accident requiring rapid response");
-        e1.setLatitude(12.9735);
-        e1.setLongitude(77.5968);
-        e1.setAddress("Demo Junction, Bengaluru");
-        e1.setStatus("PENDING_DISPATCH");
-        e1.setCreatedAt(Instant.now());
-        e1.setUpdatedAt(Instant.now());
-
-        Emergency e2 = new Emergency();
-        e2.setId(UUID.fromString("30000000-0000-0000-0000-000000000002"));
-        e2.setCallerName("Demo Caller 2");
-        e2.setPhone("9888888888");
-        e2.setType("BREATHING");
-        e2.setPatientCount(1);
-        e2.setPriority("HIGH");
-        e2.setDescription("Simulation respiratory emergency with severe distress");
-        e2.setLatitude(12.9655);
-        e2.setLongitude(77.6015);
-        e2.setAddress("Demo Market Road, Bengaluru");
-        e2.setStatus("PENDING_DISPATCH");
-        e2.setCreatedAt(Instant.now());
-        e2.setUpdatedAt(Instant.now());
-
-        Emergency e3 = new Emergency();
-        e3.setId(UUID.fromString("30000000-0000-0000-0000-000000000003"));
-        e3.setCallerName("Priya Sharma");
-        e3.setPhone("9876543210");
-        e3.setType("CARDIAC");
-        e3.setPatientCount(1);
-        e3.setPriority("CRITICAL");
-        e3.setDescription("Suspected acute coronary syndrome with crushing chest pain");
-        e3.setLatitude(12.9812);
-        e3.setLongitude(77.5877);
-        e3.setAddress("Cunningham Road, Bengaluru");
-        e3.setStatus("PENDING_DISPATCH");
-        e3.setCreatedAt(Instant.now());
-        e3.setUpdatedAt(Instant.now());
-
-        emergencies.saveAll(List.of(e1, e2, e3));
-
-        // 4. Reset ambulances to original ready state and coordinates
-        Map<UUID, double[]> ambCoords = Map.of(
-                UUID.fromString("20000000-0000-0000-0000-000000000001"), new double[]{12.9710, 77.5930, 90.0},
-                UUID.fromString("20000000-0000-0000-0000-000000000002"), new double[]{12.9660, 77.6000, 180.0},
-                UUID.fromString("20000000-0000-0000-0000-000000000003"), new double[]{12.9850, 77.5800, 120.0},
-                UUID.fromString("20000000-0000-0000-0000-000000000004"), new double[]{12.9500, 77.6200, 0.0}
-        );
-
-        for (Ambulance amb : ambulances.findAll()) {
-            double[] coords = ambCoords.get(amb.getId());
-            if (coords != null) {
-                amb.setLatitude(coords[0]);
-                amb.setLongitude(coords[1]);
-                amb.setHeading(coords[2]);
-            }
-            amb.setSpeed(0);
-            if (amb.getId().equals(UUID.fromString("20000000-0000-0000-0000-000000000004"))) {
-                amb.setStatus("OUT_OF_SERVICE");
-            } else {
-                amb.setStatus("AVAILABLE");
-            }
-            ambulances.save(amb);
-        }
-
-        // 5. Reset hospital capacities
-        for (Hospital h : hospitals.findAll()) {
-            if (h.getId().equals(UUID.fromString("10000000-0000-0000-0000-000000000001"))) {
-                h.setAvailableBeds(48);
-                h.setIcuBedsAvailable(7);
-                h.setTraumaBaysAvailable(4);
-                h.setStatus("AVAILABLE");
-                h.setDesignatedEdPhone("+918022220001");
-            } else if (h.getId().equals(UUID.fromString("10000000-0000-0000-0000-000000000002"))) {
-                h.setAvailableBeds(22);
-                h.setIcuBedsAvailable(4);
-                h.setTraumaBaysAvailable(5);
-                h.setStatus("AVAILABLE");
-                h.setDesignatedEdPhone("+918022220002");
-            } else if (h.getId().equals(UUID.fromString("10000000-0000-0000-0000-000000000003"))) {
-                h.setAvailableBeds(11);
-                h.setIcuBedsAvailable(1);
-                h.setTraumaBaysAvailable(1);
-                h.setStatus("LIMITED_CAPACITY");
-                h.setDesignatedEdPhone("+918022220003");
-            }
-            hospitals.save(h);
-        }
-
-        // 6. Audit log
-        audit.log("EMS Dispatcher", "DATABASE_RESET", "SYSTEM", null,
-                null, "RESET", "Restored demo seed data, ready fleet status, and hospital capacities");
-
-        // 6. Broadcast event
-        ws.broadcast("{\"event\":\"DATABASE_RESET\"}");
-
-        triggerAutoSave("DATABASE_RESET");
-
-        return Map.of(
-                "status", "SUCCESS",
-                "message", "Database reset complete. Fresh demo emergencies seeded and fleet restored to ready state."
-        );
     }
 
     @PostMapping("/missions/notify-hospital")

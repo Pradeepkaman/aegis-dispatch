@@ -6,3 +6,10 @@
 **/.env
 **/.env.*
 !**/.env.example
+*.pptx
+*.docx
+*.pdf
+scratch/
+screenshots-admin/
+frontend/screenshots-*/
+frontend/test-results/

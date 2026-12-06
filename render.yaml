@@ -9,4 +9,17 @@ services:
       - key: PORT
         value: 8080
       - key: SPRING_PROFILES_ACTIVE
-        value: default
+        value: dev-seed
+      - key: CORS_ORIGIN
+        value: https://*.onrender.com,http://localhost:5173,http://localhost:8080
+      - key: AEGIS_JWT_SECRET
+        generateValue: true
+      - key: AEGIS_ADMIN_USERNAME
+        value: admin
+      - key: AEGIS_ADMIN_PASSWORD
+        sync: false
+      # To persist data across restarts with Supabase / Render PostgreSQL:
+      # Set SPRING_PROFILES_ACTIVE=postgres,dev-seed and configure:
+      # DB_URL=jdbc:postgresql://<host>:5432/<db>?sslmode=require
+      # DB_USER=<user>
+      # DB_PASSWORD=<password>

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Emergency } from '../types';
-import { API_BASE } from '../config';
+import { useMode } from '../services/ModeProvider';
 import {
   Dialog,
   Field,
@@ -68,6 +68,7 @@ export const NewEmergencyModal: React.FC<NewEmergencyModalProps> = ({
   onClose,
   onSubmit,
 }) => {
+  const { dataSource } = useMode();
   const [callerName, setCallerName] = useState('');
   const [phone, setPhone] = useState('');
   const [type, setType] = useState('ACCIDENT');
@@ -165,20 +166,10 @@ export const NewEmergencyModal: React.FC<NewEmergencyModalProps> = ({
     setTriageLoading(true);
 
     try {
-      const res = await fetch(`${API_BASE}/ai/triage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          description,
-          emergencyType: type,
-        }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setTriageSuggestion(data);
-        return;
-      }
+      const data = await dataSource.aiTriage(description, type);
+      setTriageSuggestion(data);
+      setTriageLoading(false);
+      return;
     } catch {}
 
     // Fallback heuristic triage
@@ -491,7 +482,10 @@ export const NewEmergencyModal: React.FC<NewEmergencyModalProps> = ({
                   {triageSuggestion.priority}
                 </span>
                 <span style={{ fontSize: '12px', color: 'var(--md-sys-color-text)' }}>
-                  {triageSuggestion.reason}
+                  {triageSuggestion.reason ||
+                    [triageSuggestion.esiLevel, triageSuggestion.suggestedType, triageSuggestion.requiredUnit]
+                      .filter(Boolean)
+                      .join(' · ')}
                 </span>
               </div>
               <Button size="small" variant="filled" onClick={applyAiTriage}>

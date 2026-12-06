@@ -8,6 +8,8 @@ import {
   AuditLog,
   AuthSession,
   TriageAssessment,
+  ActiveSessionInfo,
+  CitizenProfile,
 } from '../types';
 
 export type ConnectionStatus = 'CONNECTED' | 'CONNECTING' | 'RECONNECTING' | 'OFFLINE';
@@ -37,37 +39,109 @@ export interface V2xCorridorData {
   }>;
 }
 
+export interface OtpChallengeResponse {
+  challengeId: string;
+  resendAfter: number;
+}
+
+export interface StaffLoginMfaChallenge {
+  mfaRequired: boolean;
+  mfaSetupRequired: boolean;
+  mfaToken: string;
+  mfaMethods: string[];
+  setupSecret?: string;
+  otpauthUri?: string;
+  maskedPhone?: string;
+}
+
 export interface DataSource {
-  readonly mode: 'LIVE' | 'DEMO';
+  readonly mode: 'LIVE';
 
   // Realtime & Connectivity
   getConnectionStatus(): ConnectionStatus;
   subscribeToEvents(listener: (event: any) => void): Unsubscribe;
   subscribeToConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe;
 
-  // Authentication
-  login(body: {
-    role: string;
-    badgeNumber?: string;
-    pin?: string;
-    ambulanceId?: string;
-    hospitalId?: string;
-  }): Promise<AuthSession>;
+  // Citizen & Unified Passwordless OTP Auth
+  getAuthConfig(): Promise<{ responderPhonePinEnabled: boolean; defaultCountryCode: string }>;
+  requestOtp(channel: 'sms' | 'email', identifier: string, purpose?: string, captchaToken?: string): Promise<OtpChallengeResponse>;
+  verifyOtp(challengeId: string, code: string, deviceInfo?: string): Promise<AuthSession>;
+  restoreSession(): Promise<AuthSession | null>;
+  logout(): Promise<void>;
+  logoutAll(): Promise<void>;
+  getSessions(): Promise<ActiveSessionInfo[]>;
+  revokeSession(sessionId: string): Promise<void>;
 
-  registerCitizen(body: {
-    name: string;
-    phone: string;
-    password: string;
-    age?: number;
-    gender?: string;
+  // Citizen Onboarding, Profile & Account Linking
+  getMe(): Promise<{ user: any; citizenProfile: CitizenProfile }>;
+  updateCitizenOnboardingProfile(body: {
+    fullName: string;
+    dateOfBirth?: string;
     bloodGroup?: string;
-    diseases?: string[];
+    conditions?: string[];
     allergies?: string[];
-    emergencyContactName?: string;
-    emergencyContactPhone?: string;
-  }): Promise<AuthSession>;
+    emergencyContacts?: Array<{ name: string; relationship?: string; phoneE164: string }>;
+    consentAccepted: boolean;
+  }): Promise<{ profileCompleted: boolean; citizenProfile: CitizenProfile }>;
+  requestAddIdentifier(channel: 'sms' | 'email', identifier: string): Promise<OtpChallengeResponse>;
+  verifyAddIdentifier(challengeId: string, code: string): Promise<{ citizenProfile: CitizenProfile }>;
 
-  changePassword?(oldPassword: string, newPassword: string): Promise<void>;
+  // Guest Emergency SOS (no login barrier)
+  submitGuestSos(body: {
+    phone: string;
+    latitude: number;
+    longitude: number;
+    address?: string;
+    type?: string;
+    description?: string;
+  }): Promise<{ emergencyId: string; status: string; trackingToken: string; message: string }>;
+  trackGuestSos(emergencyId: string, token: string): Promise<any>;
+
+  // Staff & Admin Auth (Invite-only + MFA)
+  staffLogin(emailOrUsername: string, password: string): Promise<StaffLoginMfaChallenge>;
+  adminLogin(emailOrUsername: string, password: string): Promise<StaffLoginMfaChallenge>;
+  sendStaffMfaSms(mfaToken: string): Promise<{ challengeId: string; resendAfter: number; maskedPhone: string }>;
+  verifyStaffMfa(body: {
+    mfaToken: string;
+    code: string;
+    method?: 'totp' | 'sms';
+    challengeId?: string;
+    adminPortal?: boolean;
+  }): Promise<AuthSession>;
+  responderPhonePinLogin(body: { challengeId: string; code: string; pin: string }): Promise<AuthSession>;
+  getInviteInfo(token: string): Promise<{
+    email: string;
+    role: string;
+    orgId?: string;
+    expiresAt: string;
+    setupSecret: string;
+    otpauthUri: string;
+    setupToken: string;
+  }>;
+  acceptInvite(body: {
+    token: string;
+    fullName: string;
+    password: string;
+    phone?: string;
+    pin?: string;
+    setupToken: string;
+    totpCode: string;
+  }): Promise<AuthSession>;
+  forgotPassword(email: string): Promise<{ message: string }>;
+  resetPassword(token: string, newPassword: string): Promise<{ message: string }>;
+  updateQuickPin(pin: string, currentPassword: string): Promise<void>;
+
+  // Admin & Hospital-Admin Invite Management + Security Audit
+  createStaffInvite(email: string, role: string, orgId?: string): Promise<{
+    inviteId: string;
+    email: string;
+    role: string;
+    orgId?: string;
+    expiresAt: string;
+    inviteUrl: string;
+  }>;
+  listStaffInvites(): Promise<any[]>;
+  getSecurityAuditLogs(): Promise<any[]>;
 
   // Dashboard & State
   getDashboard(): Promise<DashboardData>;
@@ -92,10 +166,9 @@ export interface DataSource {
   // Telemetry
   updateAmbulanceLocation(ambulanceId: string, latitude: number, longitude: number, speed?: number, heading?: number): Promise<void>;
 
-  // Simulation controls (Demo mode or dev testing)
+  // Simulation controls (Route GPS telemetry)
   startSimulation(dispatchId: string): Promise<void>;
   stopSimulation(dispatchId: string): Promise<void>;
-  resetSimulation(): Promise<void>;
 
   // AI & Triage
   aiChat(message: string): Promise<{ reply: string; actionExecuted?: string }>;

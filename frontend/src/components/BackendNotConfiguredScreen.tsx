@@ -1,13 +1,7 @@
 import React from 'react';
 import { Card, Button, Stack, Icon } from './common';
 
-interface BackendNotConfiguredScreenProps {
-  onOpenDemo: () => void;
-}
-
-export const BackendNotConfiguredScreen: React.FC<BackendNotConfiguredScreenProps> = ({
-  onOpenDemo,
-}) => {
+export const BackendNotConfiguredScreen: React.FC = () => {
   return (
     <div
       style={{
@@ -87,16 +81,6 @@ export const BackendNotConfiguredScreen: React.FC<BackendNotConfiguredScreenProp
               VITE_WS_URL=wss://api.yourdomain.com/ws/live
             </pre>
           </div>
-
-          <Button
-            variant="filled"
-            size="large"
-            fullWidth
-            icon="play_circle"
-            onClick={onOpenDemo}
-          >
-            Open demo mode (in-browser simulator)
-          </Button>
         </Stack>
       </Card>
     </div>

@@ -921,7 +921,7 @@ export const MapView: React.FC<MapViewProps> = ({
                       {em.priority}
                     </span>
                     <span style={{ fontSize: '11px', color: 'var(--md-sys-color-text-secondary)', fontFamily: 'var(--md-sys-font-mono, monospace)' }}>
-                      {em.id.startsWith('em-') ? em.id : `INC-${em.id.slice(0, 6)}`}
+                      {em.id.startsWith('em-') ? em.id : `INC-${em.id.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase()}`}
                     </span>
                   </div>
 

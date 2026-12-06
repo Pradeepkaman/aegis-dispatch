@@ -11,6 +11,7 @@ FROM maven:3.9-eclipse-temurin-21 AS backend-build
 WORKDIR /workspace
 COPY backend/pom.xml backend/pom.xml
 COPY backend/src backend/src
+RUN rm -rf backend/src/main/resources/static/*
 COPY --from=frontend /frontend/dist backend/src/main/resources/static
 RUN mvn -f backend/pom.xml -DskipTests package
 

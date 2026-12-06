@@ -1,0 +1,13 @@
+{
+  "name": "aegis-dispatch",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Aegis Dispatch CAD Full-Stack Workspace Launcher",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build:frontend": "npm --prefix frontend run build",
+    "lint:frontend": "npm --prefix frontend run lint && npm --prefix frontend run lint:m3",
+    "test:backend": "mvn -f backend/pom.xml test -B",
+    "test:e2e": "npx --prefix frontend playwright test e2e/live-and-demo-modes.spec.ts --project=chromium"
+  }
+}

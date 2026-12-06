@@ -9,9 +9,7 @@ import { MenuPopover } from './common/MenuPopover';
 import { Tooltip } from './common/Tooltip';
 import { formatTime } from '../utils/time';
 import { useMode } from '../services/ModeProvider';
-import { DemoBarChip } from './DemoBarChip';
 import { AboutModal } from './AboutModal';
-import { DemoModeModal } from './DemoModeModal';
 
 interface NavbarProps {
   data: DashboardData;
@@ -52,11 +50,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   theme = 'dark',
   onToggleTheme,
 }) => {
-  const { mode, connectionStatus, requestModeSwitch, exitDemo, setMode } = useMode();
+  const { connectionStatus } = useMode();
   const [currentTime, setCurrentTime] = useState<string>(() => formatTime(new Date()));
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
-  const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
 
   const userMenuAnchorRef = useRef<HTMLButtonElement>(null);
 
@@ -145,7 +142,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               marginLeft: '8px',
             }}
           >
-            Prototype
+            Live CAD
           </span>
         </div>
 
@@ -176,9 +173,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Right cluster: 12px gaps, ALL controls 40px tall, vertically centered on midline */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', justifyContent: 'flex-end', flexShrink: 0 }}>
-          {/* Demo Mode Persistent Slim Chip */}
-          {mode === 'DEMO' && <DemoBarChip />}
-
           {/* Status chip: dot + connection state + clock as ONE unified chip with a divider */}
           <div
             className="m3-hide-tablet"
@@ -402,89 +396,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span>{isAudioEnabled ? 'Mute alerts' : 'Unmute alerts'}</span>
               </button>
 
-              {/* 3. Demo Mode Switch */}
-              {mode === 'LIVE' ? (
-                <button
-                  type="button"
-                  className="m3-menu-item"
-                  onClick={() => {
-                    setIsUserMenuOpen(false);
-                    requestModeSwitch('DEMO');
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    width: '100%',
-                    padding: '10px 16px',
-                    border: 'none',
-                    background: 'none',
-                    color: 'var(--md-sys-color-text)',
-                    fontSize: '14px',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                >
-                  <Icon name="science" size={20} />
-                  <span>Switch to demo mode</span>
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="m3-menu-item"
-                    onClick={() => {
-                      setIsUserMenuOpen(false);
-                      setIsDemoModalOpen(true);
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      width: '100%',
-                      padding: '10px 16px',
-                      border: 'none',
-                      background: 'none',
-                      color: 'var(--md-sys-color-primary)',
-                      fontSize: '14px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <Icon name="switch_account" size={20} />
-                    <span>Demo logins</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="m3-menu-item"
-                    onClick={() => {
-                      setIsUserMenuOpen(false);
-                      exitDemo();
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      width: '100%',
-                      padding: '10px 16px',
-                      border: 'none',
-                      background: 'none',
-                      color: 'var(--md-sys-color-warning)',
-                      fontSize: '14px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <Icon name="logout" size={20} />
-                    <span>Exit demo mode</span>
-                  </button>
-                </>
-              )}
-
-              {/* 4. About Aegis Dispatch */}
+              {/* 3. About Aegis Dispatch */}
               <button
                 type="button"
                 className="m3-menu-item"
@@ -548,15 +460,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* About Aegis Dispatch Modal */}
       <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
-
-      {/* Demo Mode Re-Open Modal for Presenters in Demo Mode */}
-      <DemoModeModal
-        isOpen={isDemoModalOpen}
-        onClose={() => setIsDemoModalOpen(false)}
-        onEnterDemo={(role) => setMode('DEMO', true, role)}
-        onSignInDirect={(account) => setMode('DEMO', true, account.portalTab)}
-        selectedTabRole={currentRole === 'DRIVER' ? 'DRIVER' : currentRole === 'HOSPITAL' ? 'HOSPITAL' : currentRole === 'CITIZEN' ? 'CITIZEN' : 'DISPATCHER'}
-      />
     </>
   );
 };

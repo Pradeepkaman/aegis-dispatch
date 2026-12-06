@@ -11,7 +11,7 @@ import {
   Ambulance,
   Hospital
 } from '../types';
-import { API_BASE } from '../config';
+import { useMode } from '../services/ModeProvider';
 
 interface AICopilotDrawerProps {
   isOpen: boolean;
@@ -32,6 +32,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
   onAutoAssignNext,
   onRefreshData,
 }) => {
+  const { dataSource } = useMode();
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'msg-1',
@@ -84,28 +85,20 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     setIsLoading(true);
 
     try {
-      const res = await fetch(`${API_BASE}/ai/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text }),
-      });
-
-      if (res.ok) {
-        const json = await res.json();
-        const aiMsg: ChatMessage = {
-          id: `ai-${Date.now()}`,
-          sender: 'assistant',
-          text: json.reply,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          actionExecuted: json.actionExecuted,
-          data: json.data,
-        };
-        setMessages((prev) => [...prev, aiMsg]);
-        if (json.actionExecuted === 'AUTO_ASSIGN') {
-          onRefreshData();
-        }
-        return;
+      const json: any = await dataSource.aiChat(text);
+      const aiMsg: ChatMessage = {
+        id: `ai-${Date.now()}`,
+        sender: 'assistant',
+        text: json.reply,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        actionExecuted: json.actionExecuted,
+        data: json.data,
+      };
+      setMessages((prev) => [...prev, aiMsg]);
+      if (json.actionExecuted === 'AUTO_ASSIGN' || json.actionExecuted === 'DISPATCH_ASSIGNED') {
+        onRefreshData();
       }
+      return;
     } catch {
       // Graceful local engine fallback
       const lower = text.toLowerCase();
@@ -145,16 +138,9 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     if (!triageInput.trim()) return;
     setIsTriaging(true);
     try {
-      const res = await fetch(`${API_BASE}/ai/triage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description: triageInput }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setTriageResult(json);
-        return;
-      }
+      const json = await dataSource.aiTriage(triageInput);
+      setTriageResult(json);
+      return;
     } catch (err) {
       console.warn('AI Triage remote gateway fallback to embedded clinical rules', err);
       const lower = triageInput.toLowerCase();

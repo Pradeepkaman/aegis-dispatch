@@ -117,32 +117,73 @@ export interface DashboardData {
   activeSimulations?: string[];
 }
 
-export type UserRole = 'DISPATCHER' | 'DRIVER' | 'PARAMEDIC' | 'HOSPITAL' | 'HOSPITAL_STAFF' | 'CITIZEN' | 'ADMIN' | null;
+export type UserRole =
+  | 'DISPATCHER'
+  | 'DRIVER'
+  | 'RESPONDER'
+  | 'PARAMEDIC'
+  | 'HOSPITAL'
+  | 'HOSPITAL_STAFF'
+  | 'CITIZEN'
+  | 'ADMIN'
+  | null;
+
+export interface EmergencyContactItem {
+  id?: string;
+  name: string;
+  relationship?: string;
+  phoneE164: string;
+}
 
 export interface CitizenProfile {
   id: string;
   name: string;
-  gender: 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
-  age: number;
+  fullName?: string;
+  gender?: 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
+  age?: number;
+  dateOfBirth?: string;
   phone: string;
+  phoneE164?: string;
+  phoneVerified?: boolean;
   email?: string;
+  emailVerified?: boolean;
+  profileCompleted?: boolean;
   diseases: string[];
   allergies: string[];
   bloodGroup?: string;
   emergencyContactName?: string;
   emergencyContactPhone?: string;
+  emergencyContacts?: EmergencyContactItem[];
+  incompleteOptionalFields?: string[];
+  dpdpConsentAt?: string | null;
   registeredAt?: string;
 }
 
 export interface AuthSession {
-  role: 'DISPATCHER' | 'DRIVER' | 'HOSPITAL' | 'CITIZEN';
+  role: 'DISPATCHER' | 'RESPONDER' | 'PARAMEDIC' | 'DRIVER' | 'HOSPITAL' | 'HOSPITAL_STAFF' | 'CITIZEN' | 'ADMIN';
+  userId?: string;
+  sessionId?: string;
   userLabel: string;
   subLabel?: string;
+  orgId?: string;
   ambulanceId?: string;
   hospitalId?: string;
   dispatcherBadge?: string;
+  isNewUser?: boolean;
+  profileCompleted?: boolean;
+  forcePasswordChange?: boolean;
   citizenProfile?: CitizenProfile;
   loginTime: string;
+}
+
+export interface ActiveSessionInfo {
+  id: string;
+  deviceInfo: string;
+  ip: string;
+  userAgent?: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  current: boolean;
 }
 
 export interface PatientVitals {

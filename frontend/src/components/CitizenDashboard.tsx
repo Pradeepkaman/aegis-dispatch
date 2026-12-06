@@ -12,7 +12,8 @@ import { Field } from './common/Field';
 import { Select } from './common/Select';
 import { Dialog } from './common/Dialog';
 import { Snackbar } from './common/Snackbar';
-import { API_BASE } from '../config';
+import { CitizenSecurityModal } from './CitizenSecurityModal';
+import { useMode } from '../services/ModeProvider';
 
 interface CitizenDashboardProps {
   profile: CitizenProfile;
@@ -33,6 +34,7 @@ interface CitizenDashboardProps {
   onCancelSOS?: (emergencyId: string) => void;
   onUpdateProfile?: (updated: CitizenProfile) => void;
   onLogout: () => void;
+  onLogoutAll?: () => void;
 }
 
 interface EmergencyTypeOption {
@@ -96,7 +98,9 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
   onCancelSOS,
   onUpdateProfile,
   onLogout,
+  onLogoutAll,
 }) => {
+  const { dataSource } = useMode();
   const [selectedEmergencyType, setSelectedEmergencyType] = useState('CARDIAC');
   const [userAddress, setUserAddress] = useState('100ft Road, Indiranagar, Bengaluru');
   const [userCoords, setUserCoords] = useState<{ lat: number; lon: number }>({
@@ -106,6 +110,7 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
   const [isEditingAddress, setIsEditingAddress] = useState(false);
   const [addressDraft, setAddressDraft] = useState('100ft Road, Indiranagar, Bengaluru');
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
+  const [isSecurityOpen, setIsSecurityOpen] = useState(false);
   const [activeFirstAidTab, setActiveFirstAidTab] = useState<'CPR' | 'BLEEDING' | 'ASTHMA' | 'STROKE' | 'AI_TRIAGE'>('CPR');
   const [citizenTriageInput, setCitizenTriageInput] = useState('');
   const [citizenTriageResult, setCitizenTriageResult] = useState<any>(null);
@@ -119,6 +124,7 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
   // Confirmation dialog & undo state for emergency SOS
   const [isConfirmSosOpen, setIsConfirmSosOpen] = useState(false);
   const [undoSnackbarOpen, setUndoSnackbarOpen] = useState(false);
+  const [completionSnackbarOpen, setCompletionSnackbarOpen] = useState(false);
   const [recentlyDispatchedId, setRecentlyDispatchedId] = useState<string | null>(null);
 
   // Editable profile state for modal
@@ -204,6 +210,19 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
     );
   }, [emergencies, profile.phone, profile.name]);
 
+  const prevActiveEmgIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prevId = prevActiveEmgIdRef.current;
+    if (prevId && !activeEmergency) {
+      setUndoSnackbarOpen(false);
+      const prevEm = emergencies.find((e) => e.id === prevId);
+      if (prevEm && prevEm.status === 'COMPLETED') {
+        setCompletionSnackbarOpen(true);
+      }
+    }
+    prevActiveEmgIdRef.current = activeEmergency?.id || null;
+  }, [activeEmergency, emergencies]);
+
   // Find active dispatch linked to this emergency
   const activeDispatch = useMemo(() => {
     if (!activeEmergency) return null;
@@ -229,16 +248,9 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
     if (!citizenTriageInput.trim()) return;
     setIsCitizenTriaging(true);
     try {
-      const res = await fetch(`${API_BASE}/ai/triage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description: citizenTriageInput }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setCitizenTriageResult(json);
-        return;
-      }
+      const json = await dataSource.aiTriage(citizenTriageInput);
+      setCitizenTriageResult(json);
+      return;
     } catch {
       // heuristic fallback
       const lower = citizenTriageInput.toLowerCase();
@@ -269,7 +281,7 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
     const emgTypeObj = EMERGENCY_TYPES.find((t) => t.id === selectedEmergencyType) || EMERGENCY_TYPES[0];
 
     const clinicalNotes = `[CITIZEN EMERGENCY DISPATCH]:
-• Citizen name: ${toTitleCase(profile.name)} (${profile.age}y, ${formatGender(profile.gender)})
+• Citizen name: ${toTitleCase(profile.name)} (${profile.age ?? 30}y, ${formatGender(profile.gender || 'PREFER_NOT_TO_SAY')})
 • Contact phone: ${profile.phone}${profile.email ? ` | Email: ${profile.email}` : ''}
 • Blood group: ${profile.bloodGroup && profile.bloodGroup !== 'Not Specified' ? profile.bloodGroup : 'Not reported'}
 • Known diseases/history: ${profile.diseases.join(', ') || 'None reported'}
@@ -393,6 +405,15 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
           <Button
             variant="outlined"
             size="small"
+            onClick={() => setIsSecurityOpen(true)}
+            startIcon={<Icon name="verified_user" size={18} />}
+          >
+            <span className="m3-hide-mobile">Security</span>
+          </Button>
+
+          <Button
+            variant="outlined"
+            size="small"
             onClick={() => {
               setEditForm(profile);
               setSaveSuccessMsg(false);
@@ -416,6 +437,42 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
 
       {/* Main Content Area: Responsive Grid */}
       <main className="citizen-page-main">
+        {(!hasBloodGroup || !profile.emergencyContactPhone) && (
+          <div
+            data-testid="incomplete-profile-reminder"
+            style={{
+              maxWidth: '1280px',
+              width: '100%',
+              margin: '0 auto 16px auto',
+              padding: '12px 16px',
+              borderRadius: '14px',
+              backgroundColor: '#FEF7E0',
+              border: '1px solid #F9AB00',
+              color: '#5F4300',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+              fontSize: '13px',
+            }}
+          >
+            <span>
+              <strong>Complete your medical profile:</strong> Add your blood group and emergency contacts so paramedics receive faster clinical context during SOS.
+            </span>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => {
+                setEditForm(profile);
+                setSaveSuccessMsg(false);
+                setIsEditProfileOpen(true);
+              }}
+            >
+              Complete now
+            </Button>
+          </div>
+        )}
         <div className="citizen-main-grid">
           {/* Column 1: SOS Card (or Active Tracking Card) & Direct Emergency Numbers */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -1053,7 +1110,7 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
                     {toTitleCase(profile.name)}
                   </div>
                   <div style={{ fontSize: '12px', color: 'var(--md-sys-color-text-secondary)', marginTop: '2px' }}>
-                    {formatGender(profile.gender)} · {profile.age} years · {profile.phone}
+                    {formatGender(profile.gender || 'PREFER_NOT_TO_SAY')} · {profile.age ?? 30} years · {profile.phone}
                   </div>
                 </div>
               </div>
@@ -1408,6 +1465,13 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
         durationMs={5000}
       />
 
+      <Snackbar
+        message="Response completed — emergency closed by medical team."
+        isOpen={completionSnackbarOpen}
+        onClose={() => setCompletionSnackbarOpen(false)}
+        durationMs={5000}
+      />
+
       {/* Edit Profile / Settings Modal */}
       <Dialog
         isOpen={isEditProfileOpen}
@@ -1463,7 +1527,7 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
               <Field
                 label="Age"
                 type="number"
-                value={editForm.age.toString()}
+                value={String(editForm.age ?? 30)}
                 onChange={(e) => setEditForm({ ...editForm, age: parseInt(e.target.value) || 25 })}
                 required
               />
@@ -1472,7 +1536,7 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <Select
                 label="Gender"
-                value={editForm.gender}
+                value={editForm.gender || 'PREFER_NOT_TO_SAY'}
                 onChange={(val) => setEditForm({ ...editForm, gender: val as any })}
                 options={[
                   { value: 'FEMALE', label: 'Female' },
@@ -1575,6 +1639,20 @@ export const CitizenDashboard: React.FC<CitizenDashboardProps> = ({
           </div>
         </form>
       </Dialog>
+
+      <CitizenSecurityModal
+        open={isSecurityOpen}
+        onClose={() => setIsSecurityOpen(false)}
+        profile={profile}
+        onProfileUpdated={(updated) => {
+          if (onUpdateProfile) onUpdateProfile(updated);
+        }}
+        onLogoutAll={() => {
+          setIsSecurityOpen(false);
+          if (onLogoutAll) onLogoutAll();
+          else onLogout();
+        }}
+      />
     </div>
   );
 };

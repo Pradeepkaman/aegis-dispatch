@@ -157,6 +157,7 @@ export const Field: React.FC<FieldProps> = ({
             <textarea
               ref={inputRef as React.RefObject<HTMLTextAreaElement>}
               id={inputId}
+              aria-label={props['aria-label'] || label || placeholder}
               className="m3-field-input"
               value={value as string}
               defaultValue={defaultValue as string}
@@ -195,6 +196,7 @@ export const Field: React.FC<FieldProps> = ({
             <input
               ref={inputRef as React.RefObject<HTMLInputElement>}
               id={inputId}
+              aria-label={props['aria-label'] || label || placeholder}
               className="m3-field-input"
               type={actualType}
               value={value}

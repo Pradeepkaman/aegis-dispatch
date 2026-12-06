@@ -4,12 +4,17 @@ import com.aegisdispatch.model.Ambulance;
 import com.aegisdispatch.model.Hospital;
 import com.aegisdispatch.model.User;
 import com.aegisdispatch.repository.AmbulanceRepository;
+import com.aegisdispatch.repository.AuditLogRepository;
 import com.aegisdispatch.repository.DispatchRepository;
 import com.aegisdispatch.repository.HospitalRepository;
 import com.aegisdispatch.repository.UserRepository;
 import com.aegisdispatch.service.AuditService;
 import com.aegisdispatch.service.JwtService;
+import com.aegisdispatch.service.SessionService;
+import com.aegisdispatch.service.StaffAuthService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -27,6 +32,9 @@ public class AdminController {
     private final DispatchRepository dispatchRepository;
     private final JwtService jwtService;
     private final AuditService auditService;
+    private final StaffAuthService staffAuthService;
+    private final SessionService sessionService;
+    private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public AdminController(UserRepository userRepository,
@@ -35,18 +43,46 @@ public class AdminController {
                            DispatchRepository dispatchRepository,
                            JwtService jwtService,
                            AuditService auditService) {
+        this(userRepository, ambulanceRepository, hospitalRepository, dispatchRepository,
+                jwtService, auditService, null, null, null);
+    }
+
+    @Autowired
+    public AdminController(UserRepository userRepository,
+                           AmbulanceRepository ambulanceRepository,
+                           HospitalRepository hospitalRepository,
+                           DispatchRepository dispatchRepository,
+                           JwtService jwtService,
+                           AuditService auditService,
+                           StaffAuthService staffAuthService,
+                           SessionService sessionService,
+                           AuditLogRepository auditLogRepository) {
         this.userRepository = userRepository;
         this.ambulanceRepository = ambulanceRepository;
         this.hospitalRepository = hospitalRepository;
         this.dispatchRepository = dispatchRepository;
         this.jwtService = jwtService;
         this.auditService = auditService;
+        this.staffAuthService = staffAuthService;
+        this.sessionService = sessionService;
+        this.auditLogRepository = auditLogRepository;
     }
 
     private Map<String, Object> getClaims(String authHeader) {
         if (authHeader == null || !authHeader.startsWith("Bearer ")) return null;
         String token = authHeader.substring(7);
-        return jwtService.validateAndExtractClaims(token);
+        Map<String, Object> claims = jwtService.validateAndExtractClaims(token);
+        if (claims == null) return null;
+        if (sessionService != null && claims.get("session_id") != null) {
+            try {
+                if (!sessionService.isSessionActive(UUID.fromString(String.valueOf(claims.get("session_id"))))) {
+                    return null;
+                }
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+        return claims;
     }
 
     private boolean isAdmin(String authHeader) {
@@ -373,5 +409,62 @@ public class AdminController {
         String caller = getCallerUsername(authHeader);
         auditService.log(caller, "DELETE", "HOSPITAL", id, hosp.getName(), null, null);
         return ResponseEntity.ok(Map.of("message", "Hospital deleted successfully"));
+    }
+
+    // ----------------------------------------------------
+    // Invite-Only Staff Provisioning & Immutable Audit Logs
+    // ----------------------------------------------------
+    @PostMapping("/invites")
+    public ResponseEntity<?> createInvite(
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestBody Map<String, String> body,
+            HttpServletRequest request
+    ) {
+        if (staffAuthService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "Invite service unavailable"));
+        }
+        Map<String, Object> claims = getClaims(authHeader);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Authentication required"));
+        }
+        String ip = request.getHeader("X-Forwarded-For");
+        if (ip == null || ip.isBlank()) ip = request.getRemoteAddr();
+        else ip = ip.split(",")[0].trim();
+
+        StaffAuthService.StaffActionResult res = staffAuthService.createInvite(
+                claims,
+                body.get("email"),
+                body.get("role"),
+                body.get("orgId"),
+                ip
+        );
+        return ResponseEntity.status(res.httpStatus()).body(res.payload());
+    }
+
+    @GetMapping("/invites")
+    public ResponseEntity<?> listInvites(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (staffAuthService == null) {
+            return ResponseEntity.ok(List.of());
+        }
+        Map<String, Object> claims = getClaims(authHeader);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Authentication required"));
+        }
+        String role = String.valueOf(claims.get("role"));
+        if (!"ADMIN".equalsIgnoreCase(role) && !"HOSPITAL_STAFF".equalsIgnoreCase(role)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin or hospital admin privileges required"));
+        }
+        return ResponseEntity.ok(Map.of("invites", staffAuthService.listInvites(claims)));
+    }
+
+    @GetMapping("/audit-logs")
+    public ResponseEntity<?> getAuditLogs(@RequestHeader(value = "Authorization", required = false) String authHeader) {
+        if (!isAdmin(authHeader)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Admin privileges required"));
+        }
+        if (auditLogRepository == null) {
+            return ResponseEntity.ok(Map.of("logs", List.of()));
+        }
+        return ResponseEntity.ok(Map.of("logs", auditLogRepository.findTop100ByOrderByCreatedAtDesc()));
     }
 }
