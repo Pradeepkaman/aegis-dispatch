@@ -69,7 +69,7 @@ export class LiveDataSource implements DataSource {
     }
   }
 
-  private closeWs() {
+  private closeWs(emitOffline = true) {
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
@@ -80,7 +80,9 @@ export class LiveDataSource implements DataSource {
       this.ws.close();
       this.ws = null;
     }
-    this.setStatus('OFFLINE');
+    if (emitOffline) {
+      this.setStatus('OFFLINE');
+    }
   }
 
   private connectWs() {
@@ -91,7 +93,7 @@ export class LiveDataSource implements DataSource {
     }
 
     try {
-      this.closeWs();
+      this.closeWs(false);
       this.setStatus(this.reconnectDelay > 1000 ? 'RECONNECTING' : 'CONNECTING');
       const sep = WS_URL.includes('?') ? '&' : '?';
       this.ws = new WebSocket(`${WS_URL}${sep}token=${encodeURIComponent(token)}`);

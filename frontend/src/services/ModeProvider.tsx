@@ -52,8 +52,8 @@ export const ModeProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const unsub = currentDataSource.subscribeToConnectionStatus((status) => {
       setConnectionStatus(status);
-      if (status === 'OFFLINE') {
-        setIsBackendReachable(false);
+      if (status === 'CONNECTED') {
+        setIsBackendReachable(true);
       }
     });
     return () => unsub();
